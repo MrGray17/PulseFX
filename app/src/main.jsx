@@ -31,17 +31,21 @@ const effects = [
   { id: 'spatial', label: 'Spatial', icon: Waves, description: 'Frequency-aware stereo expansion while keeping low frequencies anchored.' },
   { id: 'ambience', label: 'Ambience', icon: Radio, description: 'Short early reflections that add space without washing out transients.' },
   { id: 'night', label: 'Night Mode', icon: Moon, description: 'Tighter dynamics for clearer quiet detail and less aggressive peaks.' },
+  { id: 'bass', label: 'Bass Boost', icon: AudioLines, description: 'Add controlled low-frequency weight and punch.' },
+  { id: 'clarity', label: 'Clarity', icon: Sparkles, description: 'Reduce masking and improve detail without a fixed treble boost.' },
 ];
 
 const incompatible = {
-  surround: ['spatial', 'ambience', 'night'],
+  surround: ['spatial', 'ambience'],
   spatial: ['surround', 'ambience'],
-  ambience: ['surround', 'spatial', 'night'],
-  night: ['surround', 'ambience'],
+  ambience: ['surround', 'spatial'],
+  night: [],
   fidelity: [],
+  bass: [],
+  clarity: [],
 };
-const defaultEffectEnabled = { fidelity: true, spatial: true, surround: false, ambience: false, night: false };
-const defaultEffectAmounts = { surround: 48, fidelity: 42, spatial: 34, ambience: 30, night: 55 };
+const defaultEffectEnabled = { fidelity: true, spatial: true, surround: false, ambience: false, night: false, bass: false, clarity: false };
+const defaultEffectAmounts = { surround: 48, fidelity: 42, spatial: 34, ambience: 30, night: 55, bass: 30, clarity: 25 };
 const defaultShortcuts = {
   toggleProcessing: 'Control+Alt+B',
   toggleSurround: 'Control+Alt+3',
@@ -527,7 +531,7 @@ function App() {
 
       <div className="content">
         {activeTab === 'enhance' && <section className="enhancer-card">
-          <div className="effects-strip">{effects.map((effect) => { const Icon = effect.icon; const on = Boolean(effectEnabled[effect.id]); return <button key={effect.id} onClick={() => toggleEffect(effect.id)} className={activeEffect === effect.id ? 'effect-chip selected' : 'effect-chip'}><span className={on ? 'effect-led on' : 'effect-led'}/><Icon size={17}/><span>{effect.label}</span></button>; })}</div>
+          <div className="effects-strip">{effects.map((effect) => { const Icon = effect.icon; const on = Boolean(effectEnabled[effect.id]); return <button key={effect.id} aria-pressed={on} onClick={() => toggleEffect(effect.id)} className={activeEffect === effect.id ? 'effect-chip selected' : 'effect-chip'}><span className={on ? 'effect-led on' : 'effect-led'}/><Icon size={17}/><span>{effect.label}</span></button>; })}</div>
           <div className="focus-zone"><div className="focus-copy"><p className="kicker">{effectEnabled[activeEffect] ? 'ACTIVE EFFECT' : 'EFFECT OFF'}</p><h1>{active.label}</h1><p>{active.description}</p></div><div className="dial-wrap"><div className="dial-halo" style={{ '--intensity': `${intensity * 3.6}deg` }}><div className="dial"><ActiveIcon size={34}/><strong>{intensity}%</strong><span>Intensity</span></div></div><input aria-label={`${active.label} intensity`} className="dial-range" type="range" min="0" max="100" value={intensity} onChange={(event) => updateEffectAmount(event.target.value)}/></div><div className="quick-controls"><label><span><small>PREAMP</small><strong>{preamp > 0 ? '+' : ''}{preamp.toFixed(1)} dB</strong></span><input aria-label="Preamp" type="range" min="-12" max="9" step="0.5" value={preamp} onChange={(event) => changePreamp(event.target.value)}/></label><label><span><small>PITCH</small><strong>{pitch > 0 ? '+' : ''}{pitch.toFixed(1)} st</strong></span><input aria-label="Pitch semitones" type="range" min="-5" max="5" step="0.1" value={pitch} onChange={(event) => changePitch(event.target.value)}/></label><button aria-label="Toggle headphone correction" className={headphoneEq ? 'headphone-toggle on' : 'headphone-toggle'} onClick={toggleHeadphoneEq}><Headphones size={17}/><span><small>HEADPHONE EQ</small><strong>{headphoneEq ? selectedHeadphone?.name || 'Enabled' : 'Off'}</strong></span><i/></button></div></div>
         </section>}
 

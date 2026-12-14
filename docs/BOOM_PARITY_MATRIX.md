@@ -36,7 +36,8 @@ Legend:
 | Fidelity | ✅ | 🧪 finite/output/detail tests | 🎧 black-box tuning against Boom |
 | Spatial Stereo | ✅ | 🧪 mono-centre / stability tests | 🎧 black-box width/phase matching |
 | Ambience | ✅ | 🧪 reflection/cross-channel tests | 🎧 impulse/decay matching |
-| Night Mode | ✅ | 🧪 compatibility + DSP safety | 🎧 threshold/ratio/envelope matching |
+| Night Mode | ✅ adjustable intensity; compatible with spatial renderers | 🧪 compatibility + intensity + DSP safety | 🎧 threshold/ratio/envelope matching |
+| Bass and clarity controls | ✅ independent manual controls | 🧪 desktop wiring + DSP tests | 🎧 perceptual comparison |
 | 3D Surround / binaural virtualization | ✅ | 🧪 HRTF/cross-ear tests | 🎧 measured transfer-function matching |
 | 5.1 input virtualization | ✅ | 🧪 channel localization tests | 🖥️ real 5.1 application/game/movie sources + 🎧 Boom capture |
 | 7.1 input virtualization | ✅ PulseFX extension | 🧪 channel localization tests | 🖥️ source/device matrix |
@@ -76,3 +77,7 @@ PulseFX may only use that phrase for a tested configuration when all of the foll
 6. The Windows release driver passes kernel-policy signature verification and installs on a normal Secure-Boot-enabled machine without weakening OS security.
 
 Until those gates pass, the correct claim is **feature parity implemented, release proof pending**, not exact proprietary-DSP equivalence.
+
+## December 2026 reference refresh
+
+The [official feature page](https://www.globaldelight.com/boom/features/) and [product FAQ](https://www.globaldelight.com/boom/) describe newer features and combined effects. Preserve the mutually exclusive spatial renderers (3D Surround, Spatial Stereo, Ambience), but allow Night Mode, Fidelity and pitch alongside them. Bass and clarity now have independent desktop controls. Verify Windows-specific availability and behavior before claiming parity with newer releases, particularly saved complete audio profiles, a 10-band EQ surface, individual virtual-speaker/LFE controls and Transcend. Do not copy proprietary presets, algorithms or assets; characterize audible behavior using controlled captures.

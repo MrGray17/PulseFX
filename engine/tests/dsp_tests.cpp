@@ -261,7 +261,7 @@ void testReferenceEffectCompatibility() {
     require(surroundState.surround > 0.79f, "surround was unexpectedly disabled");
     require(surroundState.space == 0.0f, "spatial remained enabled with surround");
     require(surroundState.ambience == 0.0f, "ambience remained enabled with surround");
-    require(!surroundState.nightMode, "night mode remained enabled with surround");
+    require(surroundState.nightMode, "night mode should remain compatible with surround");
     require(surroundState.fidelity > 0.49f, "fidelity should remain compatible with surround");
 
     params = {};
@@ -272,7 +272,35 @@ void testReferenceEffectCompatibility() {
     const auto ambienceState = processor.parameters();
     require(ambienceState.ambience > 0.79f, "ambience was unexpectedly disabled");
     require(ambienceState.space == 0.0f, "spatial remained enabled with ambience");
-    require(!ambienceState.nightMode, "night mode remained enabled with ambience");
+    require(ambienceState.nightMode, "night mode should remain compatible with ambience");
+}
+
+void testNightModeIntensity() {
+    const auto settledEnergy = [](float intensity, float amplitude) {
+        pulsefx::Dynamics dynamics;
+        dynamics.prepare(kSampleRate);
+        dynamics.setNightMode(true);
+        dynamics.setAmount(intensity);
+        double energy = 0.0;
+        for (int i = 0; i < 96000; ++i) {
+            float left = amplitude;
+            float right = amplitude;
+            dynamics.processStereo(left, right);
+            require(std::isfinite(left) && std::isfinite(right), "night mode non-finite");
+            require(std::abs(left - right) < 1.0e-6f, "night mode unbalanced stereo");
+            if (i >= 90000) energy += static_cast<double>(left) * left;
+        }
+        return energy;
+    };
+    const double loudDry = settledEnergy(0.0f, 0.8f);
+    const double loudMedium = settledEnergy(0.5f, 0.8f);
+    const double loudFull = settledEnergy(1.0f, 0.8f);
+    require(loudDry > loudMedium && loudMedium > loudFull, "night intensity must reduce loud passages progressively");
+    const double quietDry = settledEnergy(0.0f, 0.01f);
+    const double quietMedium = settledEnergy(0.5f, 0.01f);
+    const double quietFull = settledEnergy(1.0f, 0.01f);
+    require(quietDry < quietMedium && quietMedium < quietFull, "night intensity must lift quiet passages progressively");
+    require(std::abs(loudDry / (6000.0 * 0.8 * 0.8) - 1.0) < 1.0e-5, "zero night intensity should be transparent");
 }
 
 void testHeadphoneCorrectionProfileIsStable() {
@@ -372,6 +400,7 @@ int main() {
     testAmbienceCreatesCrossChannelEarlyReflections();
     testFidelityLiftsQuietHighFrequencyDetail();
     testReferenceEffectCompatibility();
+    testNightModeIntensity();
     testHeadphoneCorrectionProfileIsStable();
     testTruePeakDetectorCatchesInterSamplePeak();
     testLimiterContainsInterSamplePeak();

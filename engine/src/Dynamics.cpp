@@ -53,18 +53,27 @@ void Dynamics::reset() noexcept {
 
 void Dynamics::processStereo(float& left, float& right) noexcept {
     const float amount = amount_.next();
-    if (amount <= 1.0e-5f && !nightMode_) return;
+    if (amount <= 1.0e-5f) {
+        // Keep the detector responsive even at zero strength. The gain is
+        // already ramped to unity by the smoothed amount.
+        const float peak = std::max(std::abs(left), std::abs(right));
+        const float coeff = peak > detector_ ? detectorAttackCoeff_ : detectorReleaseCoeff_;
+        detector_ = coeff * detector_ + (1.0f - coeff) * peak;
+        gain_ = 1.0f;
+        gainReductionDb_ = 0.0f;
+        return;
+    }
 
     const float peak = std::max(std::abs(left), std::abs(right));
     const float detectorCoeff = peak > detector_ ? detectorAttackCoeff_ : detectorReleaseCoeff_;
     detector_ = detectorCoeff * detector_ + (1.0f - detectorCoeff) * peak;
 
     const float detectorDb = linearToDb(detector_);
-    const float thresholdDb = nightMode_ ? -24.0f : (-10.0f - 8.0f * amount);
-    const float ratio = nightMode_ ? 3.5f : (1.0f + 1.4f * amount);
+    const float thresholdDb = nightMode_ ? (-10.0f - 14.0f * amount) : (-10.0f - 8.0f * amount);
+    const float ratio = 1.0f + (nightMode_ ? 2.5f : 1.4f) * amount;
     const float kneeDb = nightMode_ ? 10.0f : 7.0f;
     const float desiredReductionDb = softKneeGainDb(detectorDb, thresholdDb, ratio, kneeDb);
-    const float makeupDb = nightMode_ ? 3.0f : 1.3f * amount;
+    const float makeupDb = (nightMode_ ? 3.0f : 1.3f) * amount;
     const float targetGain = dbToLinear(desiredReductionDb + makeupDb);
 
     const float gainCoeff = targetGain < gain_ ? gainAttackCoeff_ : gainReleaseCoeff_;
