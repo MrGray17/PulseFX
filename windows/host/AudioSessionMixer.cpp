@@ -115,6 +115,9 @@ std::vector<AudioSessionInfo> enumerateAudioSessions(const std::wstring& renderD
         info.processId = pid;
         info.volume = std::clamp(volume, 0.0f, 1.0f);
         info.muted = muted != FALSE;
+        AudioSessionState sessionState = AudioSessionStateInactive;
+        if (SUCCEEDED(control->GetState(&sessionState)) && sessionState == AudioSessionStateActive && !muted && volume > 0.0f) info.audibleActive = true;
+        if (info.executable.empty()) info.executable = processName(pid);
         if (info.name.empty()) {
             LPWSTR displayName = nullptr;
             if (SUCCEEDED(control->GetDisplayName(&displayName)) && displayName && *displayName) {

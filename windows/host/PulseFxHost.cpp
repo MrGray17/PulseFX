@@ -2,6 +2,7 @@
 
 #include "AudioDeviceCatalog.h"
 #include "AudioSessionMixer.h"
+#include "ContentIntent.h"
 #include "HeadphoneProfileCommand.h"
 #include "HostProtocol.h"
 #include "../relay/WasapiRelay.h"
@@ -107,6 +108,9 @@ public:
         }
         if (command.name == "mode") return handleModeLocked(command);
         if (command.name == "speaker_gains") return handleSpeakerGainsLocked(command);
+        if (command.name == "content_intent") return handleContentLocked(command);
+        if (command.name == "interactive") return handleInteractiveLocked(command);
+        if (command.name == "spatial_tuning") return handleSpatialTuningLocked(command);
         if (command.name == "output") return handleOutputLocked(command);
         if (command.name == "enabled") return handleBoolControlLocked(command, "enabled");
         if (command.name == "night") return handleBoolControlLocked(command, "night");
@@ -158,6 +162,16 @@ private:
         return resolved != 0 ? resolved : publishedSpatialSampleRate_;
     }
 
+    ContentClass effectiveContentLocked() const {
+        if (!autoContent_) return contentIntent_;
+        if (sourceId_.empty()) return ContentClass::General;
+        std::vector<std::wstring> active;
+        for (const auto& session : enumerateAudioSessions(sourceId_)) {
+            if (session.audibleActive && session.processId != 0) active.push_back(session.executable);
+        }
+        return inferMixedContent(active);
+    }
+
     void applySignatureLocked(
         float endpointVolume,
         std::uint32_t sampleRate,
@@ -165,10 +179,13 @@ private:
         SignatureInputs inputs = makeSignatureInputsFromHeadphoneProfile(
             manualControl_.headphoneProfile,
             endpointVolume);
-        inputs.content = ContentClass::General;
-        inputs.lowLatency = false;
-
-        const auto compiled = compileSignatureControls(inputs, manualControl_.processor);
+        inputs.content = effectiveContentLocked();
+        inputs.lowLatency = interactive_;
+        auto compiled = compileSignatureControls(inputs, manualControl_.processor);
+        compiled.spatial.itdScale *= listenerTuning_.itdScale;
+        compiled.spatial.contralateralGain *= listenerTuning_.contralateralGain;
+        compiled.spatial = sanitizeSpatialProfileTuning(compiled.spatial);
+        if (interactive_) compiled.processor.pitchSemitones = 0.0f;
         syncSpatialProfilesLocked(sampleRate, compiled.spatial);
 
         ApoControlState next = manualControl_;
@@ -187,6 +204,7 @@ private:
         control_ = next;
         signatureInputs_ = inputs;
         signaturePlan_ = makeAdaptiveSignature(inputs);
+        signaturePlan_.spatial = compiled.spatial;
         lastSignatureEndpointVolume_ = inputs.endpointVolume;
         if (push) pushControlLocked();
     }
@@ -196,7 +214,7 @@ private:
         const float volume = endpointVolumeScalar(destinationId_, lastSignatureEndpointVolume_);
         const auto sampleRate = activeSourceSampleRateLocked();
         const bool rateChanged = sampleRate != 0 && sampleRate != publishedSpatialSampleRate_;
-        if (std::abs(volume - lastSignatureEndpointVolume_) < 0.04f && !rateChanged) return;
+        if (std::abs(volume - lastSignatureEndpointVolume_) < 0.04f && !rateChanged && effectiveContentLocked() == signatureInputs_.content) return;
         applySignatureLocked(volume, sampleRate, true);
     }
 
@@ -287,6 +305,41 @@ private:
         }
     }
 
+    void refreshSignatureAfterPreferenceLocked() {
+        if (mode_ == ProcessingMode::Signature)
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+    }
+    std::string handleContentLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("content_intent expects one value");
+        const auto& value = command.args[0];
+        ContentClass next = ContentClass::General;
+        if (value == "music") next = ContentClass::Music;
+        else if (value == "movie") next = ContentClass::Movie;
+        else if (value == "game") next = ContentClass::Game;
+        else if (value == "voice") next = ContentClass::Voice;
+        else if (value != "general" && value != "auto") return errorJson("invalid content intent");
+        autoContent_ = value == "auto";
+        contentIntent_ = next;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("content_intent");
+    }
+    std::string handleInteractiveLocked(const HostCommand& command) {
+        bool value = false;
+        if (command.args.size() != 1 || !parseBool(command.args[0], value)) return errorJson("interactive expects boolean");
+        interactive_ = value;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("interactive");
+    }
+    std::string handleSpatialTuningLocked(const HostCommand& command) {
+        float itd = 0.0f, cross = 0.0f;
+        if (command.args.size() != 2 || !parseFiniteFloat(command.args[0], itd) ||
+            !parseFiniteFloat(command.args[1], cross) || itd < 0.8f || itd > 1.2f ||
+            cross < 0.7f || cross > 1.2f) return errorJson("invalid listener spatial tuning");
+        listenerTuning_.itdScale = itd;
+        listenerTuning_.contralateralGain = cross;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("spatial_tuning");
+    }
     std::string handleSpeakerGainsLocked(const HostCommand& command) {
         auto gains = manualControl_.speakerGains;
         if (command.args.size() != gains.size()) return errorJson("speaker_gains expects eight values");
@@ -371,7 +424,7 @@ private:
         if (command.name == "pitch") {
             value = std::clamp(value, -5.0f, 5.0f);
             manualControl_.processor.pitchSemitones = value;
-            control_.processor.pitchSemitones = value;
+            control_.processor.pitchSemitones = mode_ == ProcessingMode::Signature && interactive_ ? 0.0f : value;
             pushControlLocked();
             return ackJson(command.name);
         }
@@ -503,6 +556,9 @@ private:
             << "\"surround\":" << control_.processor.surround << ','
             << "\"dynamics\":" << control_.processor.dynamics
             << "},\"signature\":{"
+            << "\"contentIntent\":" << quoted(autoContent_ ? "auto" : contentName(contentIntent_)) << ','
+            << "\"effectiveContent\":" << quoted(contentName(signatureInputs_.content)) << ','
+            << "\"interactive\":" << (interactive_ ? "true" : "false") << ','
             << "\"knowledge\":" << quoted(knowledgeName(signatureInputs_.knowledge)) << ','
             << "\"lowFrequencyCapability\":" << signatureInputs_.lowFrequencyCapability << ','
             << "\"correctionDemand\":" << signatureInputs_.correctionDemand << ','
@@ -539,6 +595,10 @@ private:
     ApoControlState control_{};
     ProcessingMode mode_{ProcessingMode::Signature};
     SignatureInputs signatureInputs_{};
+    ContentClass contentIntent_{ContentClass::General};
+    bool autoContent_{false};
+    bool interactive_{false};
+    SpatialProfileTuning listenerTuning_{};
     SignaturePlan signaturePlan_{};
     SignatureSpatialProfileBank spatialProfiles_{};
     float lastSignatureEndpointVolume_{0.5f};

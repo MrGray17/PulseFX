@@ -390,3 +390,14 @@ test('audio profiles, grouped equalizer and virtual speaker levels', async ({ pa
   await expect(page.getByRole('button',{name:'Load Evening'})).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('adaptive scene and interactive preferences reach the native host', async ({page})=>{
+  const errors=[]; await openReadyApp(page,errors);
+  await page.getByLabel('Listening scene').selectOption('auto');
+  await expectNativeCommand(page,'content_intent',args=>args[0]==='auto');
+  await page.getByLabel('Interactive processing').check();
+  await expectNativeCommand(page,'interactive',args=>args[0]===true);
+  await setRange(page.getByLabel('Spatial timing'),1.1);
+  await expectNativeCommand(page,'spatial_tuning',args=>Math.abs(Number(args[0])-1.1)<0.001);
+  expect(errors).toEqual([]);
+});

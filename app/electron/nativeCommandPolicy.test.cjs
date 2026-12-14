@@ -4,7 +4,7 @@ const { allowedCommands, validateNativeCommand } = require('./nativeCommandPolic
 const rendererCommands = [
   'ping', 'status', 'devices', 'apps', 'quit', 'mode', 'output', 'enabled', 'night',
   'headphone_enable', 'headphone_profile', 'preamp', 'bass', 'clarity', 'fidelity', 'spatial',
-  'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'app_volume', 'app_mute', 'speaker_gains',
+  'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'app_volume', 'app_mute', 'speaker_gains', 'content_intent', 'interactive', 'spatial_tuning',
 ];
 
 for (const command of rendererCommands) {

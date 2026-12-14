@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { pulsefxApi } from './pulsefxApi.js';
 import './styles.css';
-import { normalizeProfiles, normalizeProfile, speakerValues, speakerNames, eqAnchors, setCoarseBand } from './audioProfiles.js';
+import { normalizeProfiles, normalizeProfile, speakerValues, speakerNames, eqAnchors, setCoarseBand, signaturePreferences } from './audioProfiles.js';
 
 const bands = ['20','25','31','40','50','63','80','100','125','160','200','250','315','400','500','630','800','1k','1.25k','1.6k','2k','2.5k','3.15k','4k','5k','6.3k','8k','10k','12.5k','16k','20k'];
 const flat = () => bands.map(() => 0);
@@ -131,6 +131,7 @@ function App() {
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMessage, setProfileMessage] = useState('');
   const [eqView, setEqView] = useState('31');
+  const [signaturePrefs,setSignaturePrefs]=useState(()=>signaturePreferences());
 
   const [playlists, setPlaylists] = useState([{ id: 'library', name: 'Library', tracks: [] }]);
   const [activePlaylistId, setActivePlaylistId] = useState('library');
@@ -227,6 +228,10 @@ function App() {
     await run('headphone_enable', false);
     for (const effect of effects) await sendEffect(effect.id, Boolean(state.effectEnabled[effect.id]), state.effectAmounts[effect.id] ?? 0);
     await run('speaker_gains', ...speakerValues(state.speakerGains));
+    const prefs=signaturePreferences(state);
+    await run('content_intent',prefs.contentIntent);
+    await run('interactive',prefs.interactive);
+    await run('spatial_tuning',prefs.listenerItd,prefs.listenerCrossfeed);
     for (let index = 0; index < state.eq.length; index += 1) await run('eq', index, state.eq[index]);
     if (state.outputId) await run('output', state.outputId);
     if (state.headphoneModelPath) {
@@ -266,18 +271,21 @@ function App() {
         preset: restoredPreset,
         outputId: typeof saved.outputId === 'string' ? saved.outputId : '',
         speakerGains: speakerValues(saved.speakerGains),
+        ...signaturePreferences(saved),
       };
       setEnabled(restored.enabled); setPreamp(restored.preamp); setPitch(restored.pitch); setHeadphoneEq(restored.headphoneEq);
       setHeadphoneRevision(restored.headphoneRevision);
       if (restored.headphoneModelPath) setSelectedHeadphone({ path: restored.headphoneModelPath, name: restored.headphoneModelName || 'Selected model' });
       setEffectEnabled(restored.effectEnabled); setEffectAmounts(restored.effectAmounts); setEq(restored.eq); setPreset(restored.preset); setOutputId(restored.outputId);
       setSpeakerGains(restored.speakerGains); setProfiles(normalizeProfiles(saved.profiles));
+      setSignaturePrefs(signaturePreferences(restored));
       setEqView(saved.eqView === '10' ? '10' : '31');
       setPlaylists(restoredPlaylists); setActivePlaylistId(restoredPlaylistId);
       setMediaVolume(clamp(saved.mediaVolume ?? 0.8, 0, 1));
       setShortcuts({ ...defaultShortcuts, ...(saved.shortcuts ?? {}) });
-      setHydrated(true);
       await syncAllControls(restored);
+      if (cancelled) return;
+      setHydrated(true);
       await Promise.all([refreshStatus(), refreshDevices()]);
     })();
     return () => { cancelled = true; };
@@ -298,11 +306,11 @@ function App() {
       pulsefxApi.saveSettings({
         enabled, preamp, pitch, headphoneEq,
         headphoneModelPath: selectedHeadphone?.path ?? '', headphoneModelName: selectedHeadphone?.name ?? '', headphoneRevision,
-        effectEnabled, effectAmounts, eq, preset, outputId, playlists, activePlaylistId, mediaVolume, shortcuts, speakerGains, profiles, eqView,
+        effectEnabled, effectAmounts, eq, preset, outputId, playlists, activePlaylistId, mediaVolume, shortcuts, speakerGains, profiles, eqView, ...signaturePrefs,
       }).catch(() => {});
     }, 250);
     return () => clearTimeout(timer);
-  }, [hydrated, enabled, preamp, pitch, headphoneEq, selectedHeadphone, headphoneRevision, effectEnabled, effectAmounts, eq, preset, outputId, playlists, activePlaylistId, mediaVolume, shortcuts, speakerGains, profiles, eqView]);
+  }, [hydrated, enabled, preamp, pitch, headphoneEq, selectedHeadphone, headphoneRevision, effectEnabled, effectAmounts, eq, preset, outputId, playlists, activePlaylistId, mediaVolume, shortcuts, speakerGains, profiles, eqView, signaturePrefs]);
 
   useEffect(() => {
     if (!hydrated) return undefined;
@@ -347,7 +355,7 @@ function App() {
   };
   const captureProfile = (name, id = crypto.randomUUID()) => normalizeProfile({
     version:1, id, name, mode:pulsefxApi.getProcessingMode(), preamp,pitch,eq,preset,
-    effectEnabled,effectAmounts,speakerGains,headphoneEq,
+    effectEnabled,effectAmounts,speakerGains,headphoneEq,...signaturePrefs,
     headphoneModelPath:selectedHeadphone?.path,headphoneModelName:selectedHeadphone?.name,
   });
   const saveProfile = () => {
@@ -376,6 +384,9 @@ function App() {
         else await send(effect.id,amount);
       }
       await send('speaker_gains',...p.speakerGains);
+      await send('content_intent',p.contentIntent);
+      await send('interactive',p.interactive);
+      await send('spatial_tuning',p.listenerItd,p.listenerCrossfeed);
       for (let i=0;i<31;i++) await send('eq',i,p.eq[i]);
       let applied=null;
       if (p.headphoneModelPath) {
@@ -395,6 +406,7 @@ function App() {
       setPreset(presets[profile.preset]?profile.preset:'Custom');
       setEffectEnabled(profile.effectEnabled);setEffectAmounts(profile.effectAmounts);
       setSpeakerGains(profile.speakerGains);setHeadphoneEq(profile.headphoneEq);
+      setSignaturePrefs(signaturePreferences(profile));
       setSelectedHeadphone(applied?.model ?? null);setHeadphoneRevision(applied?.revision ?? '');
       setHeadphoneProfileInfo(applied ? {preampDb:applied.preampDb,filters:applied.filters}:null);
       setProfileMessage('Loaded '+profile.name);
@@ -402,6 +414,13 @@ function App() {
       try { await applyNative(previous); setProfileMessage('Profile failed; previous controls restored. '+error.message); }
       catch { setProfileMessage('Profile failed and recovery was incomplete. Restart PulseFX to restore saved settings.'); }
     } finally { setProfileBusy(false); }
+  };
+  const updateSignaturePreference=(patch)=>{
+    const next=signaturePreferences({...signaturePrefs,...patch});
+    setSignaturePrefs(next);
+    if ('contentIntent' in patch) run('content_intent',next.contentIntent);
+    if ('interactive' in patch) run('interactive',next.interactive);
+    if ('listenerItd' in patch || 'listenerCrossfeed' in patch) run('spatial_tuning',next.listenerItd,next.listenerCrossfeed);
   };
   const updateEffectAmount = (value) => {
     const amount = clamp(value, 0, 100);
@@ -617,6 +636,7 @@ function App() {
 
         {activeTab === 'equalizer' && <section className="eq-card standalone"><div className="eq-header"><div><p className="kicker">TONE SHAPING</p><h2>31-band equalizer</h2><div className="preset-row"><button className={eqView==='10'?'preset active':'preset'} onClick={()=>setEqView('10')}>10-band view</button><button className={eqView==='31'?'preset active':'preset'} onClick={()=>setEqView('31')}>31-band view</button></div></div><div className="preset-row">{Object.keys(presets).map((name) => <button key={name} className={preset === name ? 'preset active' : 'preset'} onClick={() => choosePreset(name)}>{name}</button>)}{preset === 'Custom' && <button className="preset active">Custom</button>}</div></div>{eqView==='10' ? <div className="coarse-eq">{eqAnchors.map((band,i)=><label className="eq-band" key={band}><span className="db">{eq[band].toFixed(1)}</span><input type="range" min="-12" max="12" step="0.5" aria-label={`Coarse ${bands[band]} Hz`} value={eq[band]} onChange={event=>updateCoarse(i,event.target.value)}/><span>{bands[band]}</span></label>)}</div> : <div className="eq-viewport"><div className="curve" aria-hidden="true"><svg viewBox="0 0 930 110" preserveAspectRatio="none"><polyline points={curve.map((y, index) => `${index * 31},${y}`).join(' ')}/></svg></div><div className="eq-grid">{bands.map((band, index) => <label className="eq-band" key={band}><span className="db">{eq[index] > 0 ? '+' : ''}{eq[index]}</span><input aria-label={`${band} Hz`} type="range" min="-12" max="12" step="1" value={eq[index]} onChange={(event) => updateBand(index, event.target.value)}/><span className="frequency">{band}</span></label>)}</div></div>}</section>}
 
+        {activeTab === 'enhance' && <section className="utility-card speaker-card"><p className="kicker">SIGNATURE PERSONALIZATION</p><h2>Adaptive listening</h2><p className="muted-note">Signature mode only. Auto chooses a conservative shared-mix scene when active applications agree; mixed or unknown apps use General.</p><div className="speaker-grid"><label><span>Listening scene</span><select aria-label="Listening scene" value={signaturePrefs.contentIntent} onChange={e=>updateSignaturePreference({contentIntent:e.target.value})}>{['general','auto','music','movie','game','voice'].map(x=><option key={x} value={x}>{x[0].toUpperCase()+x.slice(1)}</option>)}</select></label><label><span>Interactive processing</span><input aria-label="Interactive processing" type="checkbox" checked={signaturePrefs.interactive} onChange={e=>updateSignaturePreference({interactive:e.target.checked})}/><small>Suspends pitch shift in Signature</small></label><label><span>Spatial timing <strong>{signaturePrefs.listenerItd.toFixed(2)}</strong></span><input aria-label="Spatial timing" type="range" min=".8" max="1.2" step=".05" value={signaturePrefs.listenerItd} onChange={e=>updateSignaturePreference({listenerItd:Number(e.target.value)})}/></label><label><span>Cross-ear level <strong>{signaturePrefs.listenerCrossfeed.toFixed(2)}</strong></span><input aria-label="Cross-ear level" type="range" min=".7" max="1.2" step=".05" value={signaturePrefs.listenerCrossfeed} onChange={e=>updateSignaturePreference({listenerCrossfeed:Number(e.target.value)})}/></label></div><p className="muted-note">Active scene: {status.signature?.effectiveContent??'Unknown'}. Compare using familiar music; this is preference tuning, not a measured personal HRTF or latency guarantee.</p><button className="refresh-button" onClick={()=>updateSignaturePreference({listenerItd:1,listenerCrossfeed:1})}>Reset spatial tuning</button></section>}
         {activeTab === 'enhance' && <section className="utility-card speaker-card"><p className="kicker">MULTICHANNEL SURROUND</p><h2>Virtual speaker levels</h2><p className="muted-note">Attenuate individual channels in the wet 5.1 / 7.1 binaural render. Stereo sources and the dry downmix are unchanged.</p><div className="speaker-grid">{speakerNames.map((name,i)=><label key={name}><span>{name} <strong>{Math.round(speakerGains[i]*100)}%</strong></span><input aria-label={name+' level'} type="range" min="0" max="1" step="0.05" value={speakerGains[i]} onChange={e=>changeSpeaker(i,e.target.value)}/></label>)}</div><button className="refresh-button" onClick={()=>{const next=speakerValues();setSpeakerGains(next);run('speaker_gains',...next);}}>Reset speaker levels</button></section>}
         {activeTab === 'profiles' && <section className="utility-card profile-card"><p className="kicker">YOUR SOUND</p><h1>Audio profiles</h1><p className="muted-note">Save EQ, effects, headphone correction, mode, pitch, preamp and speaker levels together. Routing and master on/off stay independent.</p><div className="profile-form"><input aria-label="Audio profile name" placeholder="Name this sound" value={profileName} maxLength={80} onChange={e=>setProfileName(e.target.value)}/><button className="large-toggle on" onClick={saveProfile} disabled={!profileName.trim()}>Save profile</button></div>{profileMessage&&<p role="status">{profileMessage}</p>}{profiles.map(p=><div className="profile-row" key={p.id}><div><strong>{p.name}</strong><small>{p.mode} · {p.preset}</small></div><button className="refresh-button" onClick={()=>applyProfile(p)}>Load {p.name}</button><button className="refresh-button" onClick={()=>setProfiles(current=>current.filter(x=>x.id!==p.id))}>Delete {p.name}</button></div>)}</section>}
         {activeTab === 'headphones' && <section className="utility-card headphone-card"><p className="kicker">HEADPHONE CORRECTION</p><div className="utility-heading"><div><h1>Headphone EQ</h1><p>Search the pinned AutoEq recommended catalog and load the model directly into PulseFX's native parametric correction engine.</p></div><button className={headphoneEq ? 'large-toggle on' : 'large-toggle'} onClick={toggleHeadphoneEq}><Power size={18}/>{headphoneEq ? 'Enabled' : 'Disabled'}</button></div><div className="headphone-profile-panel"><div className="headphone-current"><small>ACTIVE MODEL</small><strong>{selectedHeadphone?.name || 'No headphone selected'}</strong><span>{selectedHeadphone ? `${headphoneProfileInfo?.filters ?? '—'} filters · ${Number(headphoneProfileInfo?.preampDb ?? 0).toFixed(1)} dB profile preamp` : 'Choose your exact model for correction.'}</span></div><label className="headphone-search"><Search size={17}/><input aria-label="Search headphone models" placeholder="Search 6,033 headphone models…" value={headphoneQuery} onChange={(event) => setHeadphoneQuery(event.target.value)} onFocus={loadHeadphoneCatalog}/></label>{headphoneError && <div className="profile-error"><CircleAlert size={15}/><span>{headphoneError}</span></div>}<div className="headphone-results" role="listbox" aria-label="Headphone models">{headphoneLoading && headphoneModels.length === 0 && <div className="empty-state">Loading the pinned AutoEq catalog…</div>}{!headphoneLoading && headphoneModels.length === 0 && !headphoneError && <button className="refresh-button" onClick={loadHeadphoneCatalog}>Load headphone catalog</button>}{headphoneMatches.map((model) => <button key={model.path} role="option" aria-selected={selectedHeadphone?.path === model.path} className={selectedHeadphone?.path === model.path ? 'headphone-result selected' : 'headphone-result'} onClick={() => chooseHeadphone(model)} disabled={headphoneLoading}><span>{model.name}</span>{selectedHeadphone?.path === model.path && <strong>Active</strong>}</button>)}{headphoneModels.length > 0 && headphoneMatches.length === 0 && <div className="empty-state">No matching headphone in the pinned recommended catalog.</div>}</div></div><div className="info-grid"><div><small>PROCESSING ORDER</small><strong>Correction → EQ → Enhancement</strong></div><div><small>CATALOG</small><strong>{headphoneModels.length > 0 ? `${headphoneModels.length.toLocaleString()} recommended models` : '6,033 recommended models'}</strong></div><div><small>STATUS</small><strong>{headphoneEq && selectedHeadphone ? 'Correction active' : 'Transparent'}</strong></div></div><p className="muted-note">Profiles are pinned to AutoEq revision {headphoneRevision ? headphoneRevision.slice(0, 8) : '7ae0f56d'} for reproducibility. Invalid or missing correction data fails open instead of muting system audio.</p></section>}

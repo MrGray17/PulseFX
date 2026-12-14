@@ -1,6 +1,14 @@
 const effectKeys = ['surround','fidelity','spatial','ambience','night','bass','clarity'];
 const clamp = (x, lo, hi, fallback = 0) => typeof x === 'number' && Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : fallback;
 const boundedText = (x, n) => typeof x === 'string' ? x.trim().slice(0,n) : '';
+export function signaturePreferences(raw) {
+  return {
+    contentIntent: ['general','auto','music','movie','game','voice'].includes(raw?.contentIntent)?raw.contentIntent:'general',
+    interactive: raw?.interactive===true,
+    listenerItd: clamp(raw?.listenerItd,0.8,1.2,1),
+    listenerCrossfeed: clamp(raw?.listenerCrossfeed,0.7,1.2,1),
+  };
+}
 export const speakerNames = ['Front left','Front right','Center','LFE / subwoofer','Surround / back left','Surround / back right','Side left (7.1)','Side right (7.1)'];
 export const eqAnchors = [0,5,8,11,14,17,20,23,26,29];
 export function speakerValues(value) {
@@ -33,7 +41,7 @@ export function normalizeProfile(raw) {
     preamp:clamp(raw.preamp,-12,9),pitch:clamp(raw.pitch,-5,5),
     eq:raw.eq.map(x=>clamp(x,-12,12)),preset:boundedText(raw.preset,40)||'Custom',
     effectEnabled,effectAmounts:Object.fromEntries(effectKeys.map(k=>[k,clamp(raw.effectAmounts?.[k],0,100)])),
-    speakerGains:speakerValues(raw.speakerGains),headphoneModelPath,
+    speakerGains:speakerValues(raw.speakerGains),...signaturePreferences(raw),headphoneModelPath,
     headphoneModelName:boundedText(raw.headphoneModelName,200),headphoneEq:!!headphoneModelPath && raw.headphoneEq===true};
 }
 export function normalizeProfiles(raw) {

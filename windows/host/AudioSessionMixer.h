@@ -13,6 +13,8 @@ struct AudioSessionInfo {
     std::wstring name;
     float volume{1.0f};
     bool muted{false};
+    bool audibleActive{false};
+    std::wstring executable;
 };
 
 std::vector<AudioSessionInfo> enumerateAudioSessions(const std::wstring& renderDeviceId);

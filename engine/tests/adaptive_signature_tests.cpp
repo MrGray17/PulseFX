@@ -1,4 +1,5 @@
 #include "pulsefx/AdaptiveSignature.h"
+#include "../../windows/host/ContentIntent.h"
 #include "pulsefx/SignatureControls.h"
 #include "pulsefx/SignatureDeviceAnalysis.h"
 #include <array>
@@ -181,6 +182,13 @@ void testSignatureHeadroomGovernor() {
 } // namespace
 
 int main() {
+    using pulsefx::ContentClass;
+    using pulsefx::windows::inferMixedContent;
+    assert(inferMixedContent({}) == ContentClass::General);
+    assert(inferMixedContent({L"Spotify.EXE",L"foobar2000.exe"}) == ContentClass::Music);
+    assert(inferMixedContent({L"spotify.exe",L"zoom.exe"}) == ContentClass::General);
+    assert(inferMixedContent({L"spotify.exe",L"chrome.exe"}) == ContentClass::General);
+    assert(inferMixedContent({L"ms-teams.exe"}) == ContentClass::Voice);
     SignatureInputs unknown{};
     const auto unknownPlan = makeAdaptiveSignature(unknown);
     assertBounds(unknownPlan);
