@@ -5,7 +5,7 @@
 const controls = new Set([
   'mode', 'output', 'enabled', 'night', 'headphone_enable',
   'headphone_profile', 'preamp', 'bass', 'clarity', 'fidelity',
-  'spatial', 'surround', 'ambience', 'dynamics', 'pitch', 'eq',
+  'spatial', 'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'speaker_gains',
 ]);
 
 class HostControlJournal {

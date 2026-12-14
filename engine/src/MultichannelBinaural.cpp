@@ -33,6 +33,8 @@ bool MultichannelBinaural::prepare(float sampleRate, std::size_t channels) noexc
     // amount from an earlier 5.1/7.1 device could leak into a later prepare even
     // when the current control state has Surround disabled.
     amountTarget_ = 0.0f;
+    speakerTargets_.fill(1.0f);
+    speakerSmoothing_ = 1.0f - std::exp(-1.0f / (0.02f * sampleRate_));
     reset();
     return true;
 }
@@ -42,12 +44,19 @@ void MultichannelBinaural::setAmount(float amount) noexcept {
     amountTarget_ = std::clamp(amount, 0.0f, 1.0f);
 }
 
+void MultichannelBinaural::setSpeakerGains(const std::array<float, kMaxChannels>& gains) noexcept {
+    for (std::size_t index = 0; index < kMaxChannels; ++index) {
+        if (std::isfinite(gains[index])) speakerTargets_[index] = std::clamp(gains[index], 0.0f, 1.0f);
+    }
+}
+
 void MultichannelBinaural::reset() noexcept {
     for (auto& channel : history_) channel.fill(0.0f);
     leftShadowState_.fill(0.0f);
     rightShadowState_.fill(0.0f);
     writeIndex_ = 0;
     amountCurrent_ = amountTarget_;
+    speakerCurrent_ = speakerTargets_;
 }
 
 void MultichannelBinaural::configurePaths() noexcept {
@@ -132,8 +141,9 @@ void MultichannelBinaural::processInterleavedToStereo(
                 rightShadowState_[channel] += shadowAlpha_ * (right - rightShadowState_[channel]);
                 right = rightShadowState_[channel];
             }
-            wetLeft += left * paths_[channel].leftGain;
-            wetRight += right * paths_[channel].rightGain;
+            speakerCurrent_[channel] += (speakerTargets_[channel] - speakerCurrent_[channel]) * speakerSmoothing_;
+            wetLeft += left * paths_[channel].leftGain * speakerCurrent_[channel];
+            wetRight += right * paths_[channel].rightGain * speakerCurrent_[channel];
         }
         wetLeft *= wetNormalize;
         wetRight *= wetNormalize;

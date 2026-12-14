@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { normalizeProfile,normalizeProfiles,speakerValues,setCoarseBand,eqAnchors } from './audioProfiles.js';
+assert.deepEqual(speakerValues([0,NaN,9,-1]),[0,1,1,0,1,1,1,1]);
+const source={version:1,id:'a',name:'Music',mode:'signature',eq:Array(31).fill(0),effectEnabled:{surround:true,spatial:true}};
+const p=normalizeProfile(source);
+assert.equal(p.mode,'signature');assert.equal(p.effectEnabled.spatial,false);
+assert.equal(normalizeProfile({...source,eq:[0]}),null);
+assert.equal(normalizeProfiles([source,source]).length,1);
+const eq=setCoarseBand(source.eq,5,6);
+assert.equal(eq[eqAnchors[5]],6);assert.equal(eq[eqAnchors[4]],0);assert.equal(eq[eqAnchors[6]],0);assert.equal(source.eq[17],0);
+assert.equal(setCoarseBand(source.eq,9,4)[30],4);
+console.log('Audio profile and coarse EQ tests passed');

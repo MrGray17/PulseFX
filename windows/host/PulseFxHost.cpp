@@ -106,6 +106,7 @@ public:
             return ackJson("quit");
         }
         if (command.name == "mode") return handleModeLocked(command);
+        if (command.name == "speaker_gains") return handleSpeakerGainsLocked(command);
         if (command.name == "output") return handleOutputLocked(command);
         if (command.name == "enabled") return handleBoolControlLocked(command, "enabled");
         if (command.name == "night") return handleBoolControlLocked(command, "night");
@@ -284,6 +285,20 @@ private:
                 // an environmental device-enumeration failure.
             }
         }
+    }
+
+    std::string handleSpeakerGainsLocked(const HostCommand& command) {
+        auto gains = manualControl_.speakerGains;
+        if (command.args.size() != gains.size()) return errorJson("speaker_gains expects eight values");
+        for (std::size_t index = 0; index < gains.size(); ++index) {
+            if (!parseFiniteFloat(command.args[index], gains[index]) || gains[index] < 0.0f || gains[index] > 1.0f) {
+                return errorJson("invalid speaker gain");
+            }
+        }
+        manualControl_.speakerGains = gains;
+        control_.speakerGains = gains;
+        pushControlLocked();
+        return ackJson("speaker_gains");
     }
 
     std::string handleModeLocked(const HostCommand& command) {

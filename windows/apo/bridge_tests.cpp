@@ -18,6 +18,24 @@ bool closeTo(float a, float b, float tolerance = 1.0e-5f) {
 }
 
 int main() {
+    // An isolated center-channel signal can be attenuated in the wet render,
+    // while dry downmix and stereo remain independent of virtual speakers.
+    pulsefx::MultichannelBinaural renderer;
+    require(renderer.prepare(48000.0f, 6), "speaker test prepare");
+    renderer.setAmount(1.0f);
+    std::vector<float> center(4800 * 6, 0.0f);
+    for (std::size_t i=0;i<4800;++i) center[i*6+2]=0.1f;
+    std::vector<float> out(4800*2,0.0f);
+    renderer.reset();
+    renderer.processInterleavedToStereo(center.data(),out.data(),4800);
+    require(std::abs(out.back()) > 0.01f,"center channel unexpectedly silent");
+    renderer.setSpeakerGains({1,1,0,1,1,1,1,1});
+    renderer.processInterleavedToStereo(center.data(),out.data(),4800);
+    require(std::abs(out.back()) < 0.001f,"center speaker mute did not settle");
+    renderer.setAmount(0.0f);
+    renderer.reset();
+    renderer.processInterleavedToStereo(center.data(),out.data(),4800);
+    require(std::abs(out.back()) > 0.01f,"speaker gain changed dry mix");
     // Restored settings may arrive before the audio device/format is prepared.
     // Delta application must not optimize that first real application away.
     pulsefx::windows::ApoProcessorBridge restoredBridge;

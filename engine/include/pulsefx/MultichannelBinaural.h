@@ -15,6 +15,7 @@ public:
     bool prepare(float sampleRate, std::size_t channels) noexcept;
     void reset() noexcept;
     void setAmount(float amount) noexcept;
+    void setSpeakerGains(const std::array<float, kMaxChannels>& gains) noexcept;
     float amount() const noexcept { return amountTarget_; }
     std::size_t channels() const noexcept { return channels_; }
 
@@ -48,6 +49,9 @@ private:
     float shadowAlpha_{0.35f};
     float amountTarget_{0.0f};
     float amountCurrent_{0.0f};
+    std::array<float, kMaxChannels> speakerTargets_{1,1,1,1,1,1,1,1};
+    std::array<float, kMaxChannels> speakerCurrent_{1,1,1,1,1,1,1,1};
+    float speakerSmoothing_{0.002f};
 };
 
 } // namespace pulsefx

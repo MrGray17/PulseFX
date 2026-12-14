@@ -13,6 +13,7 @@ struct ApoControlState {
     std::array<float, Equalizer::kFrequencies.size()> eqDb{};
     HeadphoneProfile headphoneProfile{};
     bool headphoneCorrectionEnabled{false};
+    std::array<float, MultichannelBinaural::kMaxChannels> speakerGains{1,1,1,1,1,1,1,1};
 
     // Optional precomputed stereo HRTF. Calibration/fitting happens outside the
     // audio worker; the bridge only installs a new fixed-size profile when its
