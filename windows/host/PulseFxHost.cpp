@@ -543,6 +543,7 @@ private:
         std::ostringstream out;
         out << "{\"type\":\"status\",\"ok\":true"
             << ",\"running\":" << (relay_.running() ? "true" : "false")
+            << ",\"enginePid\":" << GetCurrentProcessId()
             << ",\"routingActive\":" << (routingActive ? "true" : "false")
             << ",\"sourceId\":" << quoted(utf8FromWide(sourceId_))
             << ",\"destinationId\":" << quoted(utf8FromWide(destinationId_))
@@ -630,10 +631,11 @@ int wmain(int argc, wchar_t** argv) {
         if(arg.starts_with(prefix)) SetEnvironmentVariableW(L"PULSEFX_EXTERNAL_SOURCE",arg.substr(std::size(prefix)-1).c_str());
     }
     const std::wstring mode=argc>1?argv[1]:L"";
-    if(mode==L"--endpoint" || mode==L"--supervise" || mode==L"--daemon") {
+    if(mode==L"--endpoint" || mode==L"--supervise" || mode==L"--daemon" || mode==L"--check-stopped") {
         background::Security security;
         if(!security.valid()) return 2;
         if(mode==L"--endpoint") { std::cout << utf8FromWide(security.pipeName()) << std::endl; return 0; }
+        if(mode==L"--check-stopped") return background::engineStopped(security)?0:5;
         if(mode==L"--supervise") return background::supervise(security);
         PulseFxHost host; host.setBackgroundMode();
         return background::serve(host,security);

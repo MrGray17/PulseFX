@@ -261,3 +261,7 @@ Automated CI is necessary but not sufficient for a system-wide audio product. Pu
 All of these changes are software candidates until their exact combined commit passes CI and actual Windows/listening validation. Boom sound equivalence and superiority remain unmeasured.
 
 For a practical, blind preference comparison after capturing the same song through both products, see [Listening test procedure](docs/LISTENING_TEST.md). The analyzer and the listening-pair generator are included in CI; no software-generated score replaces a real listener.
+
+## Independent background audio engine
+
+Closing the desktop interface now exits Electron without stopping the native audio engine. The packaged Windows controller starts a lightweight, per-user native supervisor on demand and connects to its worker over a local named pipe. An opt-in login setting launches the supervisor directly instead of Electron. The worker persists acknowledged controls (including headphone filter coefficients) in the user's LocalAppData and reloads them after a worker crash or a new session. See [Background engine lifecycle](docs/BACKGROUND_ENGINE.md) for behavior and validation.

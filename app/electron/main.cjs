@@ -298,7 +298,7 @@ function createWindow(startHidden = false) {
 
 ipcMain.handle('pulsefx:command', (_event, request) => {
   if (!request || typeof request.name !== 'string') throw new Error('invalid command request');
-  if(request.name==='quit')throw new Error('Use the explicit engine stop control');
+  if(request.name==='quit'||request.name==='daemon_state')throw new Error('Internal engine command');
   return commandNative(request.name, request.args || []);
 });
 ipcMain.handle('pulsefx:settings:load', async () => {

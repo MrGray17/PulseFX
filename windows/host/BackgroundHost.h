@@ -9,6 +9,8 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -59,6 +61,13 @@ struct Security {
     }
 };
 inline std::filesystem::path journalPath() {
+    // Dedicated CI/development state location; never accepted over IPC.
+    const DWORD length=GetEnvironmentVariableW(L"PULSEFX_ENGINE_STATE_FILE",nullptr,0);
+    if(length && length<32768) {
+        std::wstring value(length,L'\0');
+        const auto copied=GetEnvironmentVariableW(L"PULSEFX_ENGINE_STATE_FILE",value.data(),length);
+        if(copied && copied<length) {value.resize(copied);return std::filesystem::path(value);}
+    }
     PWSTR root = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &root))) return {};
     auto result = std::filesystem::path(root) / L"PulseFX" / L"engine-v1.commands";
@@ -226,6 +235,13 @@ template<class Host> int serve(Host& host,Security& security) {
     host.stop();
     return 0;
 }
+inline bool engineStopped(Security& security) {
+    for(const auto* suffix:{L".worker",L".supervisor"}) {
+        Handle mutex(OpenMutexW(SYNCHRONIZE,FALSE,security.mutexName(suffix).c_str()));
+        if(mutex.valid() || GetLastError()!=ERROR_FILE_NOT_FOUND) return false;
+    }
+    return true;
+}
 inline int supervise(Security& security) {
     Handle mutex(CreateMutexW(&security.attributes,FALSE,security.mutexName(L".supervisor").c_str()));
     if(!mutex.valid() || GetLastError()==ERROR_ALREADY_EXISTS) return 0;
@@ -233,6 +249,7 @@ inline int supervise(Security& security) {
     const DWORD length=GetModuleFileNameW(nullptr,executable.data(),static_cast<DWORD>(executable.size()));
     if(!length || length>=executable.size()) return 2;
     executable.resize(length);
+    FreeConsole(); // the login-launched native supervisor must not retain a console window
     DWORD delay=500;
     for(;;) {
         std::wstring line=L"\""+executable+L"\" --daemon";

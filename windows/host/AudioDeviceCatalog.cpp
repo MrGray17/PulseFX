@@ -133,7 +133,7 @@ bool safeToStopVirtualRelay() {
     for (const auto role : {eConsole,eMultimedia,eCommunications}) {
         ComPtr<IMMDevice> endpoint;
         const HRESULT hr=enumerator->GetDefaultAudioEndpoint(eRender,role,endpoint.GetAddressOf());
-        if (hr==E_NOTFOUND) continue;
+        if (hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) continue;
         if (FAILED(hr)) return false;
         const auto id=deviceId(endpoint.Get());
         const auto found=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.id==id;});
