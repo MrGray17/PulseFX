@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-async function installDesktopMock(page) {
-  await page.addInitScript(() => {
+async function installDesktopMock(page, saved = {}) {
+  await page.addInitScript((initialSettings) => {
     const calls = [];
     const listeners = { event: [], host: [], quick: [] };
     const push = (kind, payload = {}) => { calls.push({ kind, ...payload }); };
@@ -48,7 +48,7 @@ async function installDesktopMock(page) {
       },
       async loadSettings() {
         push('loadSettings');
-        return {};
+        return initialSettings;
       },
       async saveSettings(settings) {
         push('saveSettings', { settings });
@@ -108,7 +108,7 @@ async function installDesktopMock(page) {
       this.__pulsefxPaused = true;
       this.dispatchEvent(new Event('pause'));
     };
-  });
+  }, saved);
 }
 
 async function setRange(locator, value) {
@@ -274,7 +274,7 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
   await page.getByRole('button', { name: 'Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) > 0);
 
-  await page.getByRole('button', { name: 'Spatial' }).click();
+  await page.getByRole('button', { name: 'Spatial', exact: true }).click();
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) > 0);
 
   await page.getByRole('button', { name: 'Equalizer' }).click();
@@ -413,4 +413,14 @@ test('startup is explicitly opt-in',async ({page})=>{
   await page.getByRole('button',{name:'Disable startup'}).click();
   await expect(page.getByRole('button',{name:'Enable startup'})).toBeEnabled();
   expect(errors).toEqual([]);
+});
+
+test('reconnecting to a restored engine does not resend a stale startup profile', async ({page})=>{
+  await installDesktopMock(page,{engineRestored:true,mode:'manual',enabled:false,preamp:2.5,preset:'Custom',eq:Array(31).fill(0)});
+  await page.goto('/');
+  await expect(page.locator('button.master')).toContainText('Off');
+  await expect(page.getByRole('button',{name:'Manual mode'})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=> (await getCalls(page,'command')).some(x=>x.name==='status')).toBe(true);
+  const calls=await getCalls(page,'command');
+  expect(calls.every(x=>['status','devices','apps'].includes(x.name))).toBe(true);
 });
