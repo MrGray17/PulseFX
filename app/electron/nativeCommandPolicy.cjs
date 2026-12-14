@@ -3,7 +3,7 @@
 const allowedCommands = new Set([
   'ping', 'status', 'devices', 'apps', 'quit', 'mode', 'output', 'enabled', 'night',
   'headphone_enable', 'headphone_profile', 'preamp', 'bass', 'clarity', 'fidelity', 'spatial',
-  'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'app_volume', 'app_mute',
+  'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'app_volume', 'app_mute', 'speaker_gains',
 ]);
 
 function validateNativeCommand(name, args = []) {

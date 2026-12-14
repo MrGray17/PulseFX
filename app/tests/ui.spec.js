@@ -372,3 +372,21 @@ test('critical UI remains usable at the minimum supported window size', async ({
   await expect(page.locator('button.master')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+test('audio profiles, grouped equalizer and virtual speaker levels', async ({ page }) => {
+  const errors=[]; await openReadyApp(page,errors);
+  await setRange(page.getByLabel('Center level'),0.4);
+  await expectNativeCommand(page,'speaker_gains',args=>args.length===8 && Number(args[2])===0.4);
+  await page.getByRole('button',{name:'Equalizer'}).click();
+  await page.getByRole('button',{name:'10-band view'}).click();
+  await setRange(page.getByLabel('Coarse 1k Hz'),4);
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===17&&Number(args[1])===4);
+  await page.getByRole('button',{name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Evening');
+  await page.getByRole('button',{name:'Save profile'}).click();
+  await expect(page.getByRole('button',{name:'Load Evening'})).toBeVisible();
+  await page.getByRole('button',{name:'Load Evening'}).click();
+  await expect(page.getByText('Loaded Evening')).toBeVisible();
+  await page.getByRole('button',{name:'Delete Evening'}).click();
+  await expect(page.getByRole('button',{name:'Load Evening'})).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

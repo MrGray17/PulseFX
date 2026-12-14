@@ -65,9 +65,12 @@ void ApoProcessorBridge::applyControlState(const ApoControlState& state) noexcep
         // Multichannel sources already receive directional rendering before the
         // stereo chain. Applying the stereo HRTF effect again would double-
         // spatialize positional cues.
-        if (previous.processor.surround != state.processor.surround) {
-            multichannel_.setAmount(processorState.surround);
+        const float surround = state.processor.bypass ? 0.0f : processorState.surround;
+        if (previous.processor.surround != state.processor.surround ||
+            previous.processor.bypass != state.processor.bypass) {
+            multichannel_.setAmount(surround);
         }
+        if (previous.speakerGains != state.speakerGains) multichannel_.setSpeakerGains(state.speakerGains);
         processorState.surround = 0.0f;
     } else {
         if (previous.processor.surround != 0.0f) multichannel_.setAmount(0.0f);
