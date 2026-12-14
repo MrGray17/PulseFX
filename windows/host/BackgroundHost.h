@@ -67,7 +67,15 @@ inline std::filesystem::path journalPath() {
 }
 inline std::string journalKey(const HostCommand& command) {
     const auto& n = command.name;
-    if (n == "eq") return command.args.size() == 2 ? "eq:" + command.args[0] : "";
+    if (n == "eq") {
+        if(command.args.size()!=2) return "";
+        try {
+            size_t used=0;
+            const auto band=std::stoul(command.args[0],&used);
+            if(used!=command.args[0].size() || band>=31) return "";
+            return "eq:"+std::to_string(band);
+        } catch(...) { return ""; }
+    }
     static const std::vector<std::string> names{
         "mode","output","enabled","night","headphone_enable","headphone_profile","preamp",
         "bass","clarity","fidelity","spatial","surround","ambience","dynamics","pitch",

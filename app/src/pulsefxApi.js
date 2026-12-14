@@ -8,6 +8,7 @@ export const pulsefxApi = {
   async command(name, ...args) {
     if (!desktop) return { ok: false, type: 'offline', error: 'Native PulseFX host is available only in the desktop app.' };
     const result = await desktop.command(name, ...args);
+    if(result?.ok!==true) return result;
     const startupMode = processingMode.observeCommand(name, args);
     if (startupMode) {
       const modeResult = await desktop.command('mode', startupMode);
@@ -46,6 +47,10 @@ export const pulsefxApi = {
   async applyHeadphoneProfile(modelPath) {
     if (!desktop) throw new Error('Headphone profiles are available only in the desktop app.');
     return desktop.applyHeadphoneProfile(modelPath);
+  },
+  async stopEngine() {
+    if(typeof desktop?.stopEngine!=='function') throw new Error('Engine stop is unavailable.');
+    return desktop.stopEngine();
   },
   async getLoginState() {
     return typeof desktop?.getLoginState==='function' ? desktop.getLoginState() : {available:false,enabled:false};
