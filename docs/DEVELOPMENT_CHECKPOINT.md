@@ -113,3 +113,30 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
 - **Further audible probes are paused.** Obtain explicit confirmation that
   earphones are removed before enabling lab sound. Native lab probe and live
   harness now refuse audible testing by default. Continue silent/offline checks.
+
+
+## Installed testing build and integration result
+
+- Exact runtime commit `1735ad9` passed all nine CI jobs:
+  https://github.com/MrGray17/PulseFX/actions/runs/49330503927 .
+- PRs #9, #10, #11 and #12 are all marked merged. Main merge commit:
+  `d81dc35de40251d28512daafb4c5b1db96d0c8d2`.
+- Tested Windows installer/ZIP are attached to the owner-visible draft release:
+  https://github.com/MrGray17/PulseFX/releases/tag/untagged-ad7fda7a351340e713b2 .
+  Desktop binary is unsigned; the external VB-CABLE kernel catalog was verified.
+- Per-user installation exited 0 without elevation at
+  `%LOCALAPPDATA%/Programs/PulseFX`. Actual packaged smoke passed including safe
+  shutdown; results in `artifacts/packaged-BZIE5q/results.json`.
+- User asked to open the app. It is installed and open in the user's interactive
+  Windows session. Tool launches must clear inherited `ELECTRON_RUN_AS_NODE=1`.
+  Native engine is running in Signature, enabled, source VB-CABLE, physical output
+  AB13X, output preference Auto. Windows multimedia playback remains AB13X, so
+  system-wide routing is **not yet active**. User must select CABLE Input in
+  Windows media playback once ready; keep a physical communications default.
+- No generated test sound is running or permitted while earphones are worn.
+- Live harness environment isolation was corrected: BackgroundClient now accepts
+  an explicit environment for lab process startup; the earlier live harness
+  created an isolated environment but did not pass it into its native launcher.
+  Do not rerun this audible harness without the explicit user confirmation.
+- Remaining non-runtime helper fixes are on integration/windows-runtime-baseline;
+  tested app binaries correspond to runtime commit 1735ad9, not later helper edits.
