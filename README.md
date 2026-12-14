@@ -259,3 +259,5 @@ Automated CI is necessary but not sufficient for a system-wide audio product. Pu
 - Windows login startup is opt-in for packaged builds; the controller launches in the tray and preserves an explicitly configured external endpoint.
 
 All of these changes are software candidates until their exact combined commit passes CI and actual Windows/listening validation. Boom sound equivalence and superiority remain unmeasured.
+
+For a practical, blind preference comparison after capturing the same song through both products, see [Listening test procedure](docs/LISTENING_TEST.md). The analyzer and the listening-pair generator are included in CI; no software-generated score replaces a real listener.

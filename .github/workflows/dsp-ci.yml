@@ -93,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test A/B reference analyzer
-        run: python tools/tests/test_audio_lab.py
+        run: python -m unittest discover -s tools/tests -p 'test_*.py'
 
   desktop:
     runs-on: windows-latest
