@@ -30,6 +30,9 @@ struct BridgeTelemetrySnapshot {
     float limiterGainReductionDb{0.0f};
     float headroomStress{0.0f};
     float masterWetMix{0.0f};
+    float drySignalRms{0.0f};
+    float outputSignalRms{0.0f};
+    float enhancementDeltaRms{0.0f};
 };
 
 // Portable seam between the Windows audio host and DSP engine. Stereo input is

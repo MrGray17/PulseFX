@@ -15,6 +15,7 @@ async function installDesktopMock(page, saved = {}) {
       async command(name, ...args) {
         push('command', { name, args });
         if (name === 'status') {
+          if (window.__pulsefxStatus) return window.__pulsefxStatus;
           return {
             type: 'status', ok: true, running: true, routingActive: true, error: '',
             sourceId: 'pulsefx-output', destinationId: 'speakers-1',
@@ -140,6 +141,24 @@ async function openReadyApp(page, pageErrors) {
   await expect(page.getByText('Engine live')).toBeVisible();
   await expect(page.locator('.app-shell')).toBeVisible();
 }
+
+test('health distinguishes historical dropout counts from a recent interruption', async ({ page }) => {
+  await page.clock.install();
+  await openReadyApp(page, []);
+  const publish = async (count) => page.evaluate((under) => {
+    const status = {type:'status',ok:true,running:true,routingActive:true,error:'',enginePid:10,
+      stats:{underruns:under,overruns:0,streamGeneration:2}};
+    window.__pulsefxStatus = status;
+    window.__emitEvent(status);
+  }, count);
+  await publish(11);
+  await expect(page.locator('.health')).toHaveText('Engine live');
+  await publish(12);
+  await expect(page.locator('.health')).toHaveText('Dropout detected');
+  await page.clock.fastForward(11000);
+  await expect(page.locator('.health')).toHaveText('Engine live');
+  await expect(page.locator('.engine-footer')).toContainText('Underruns 12');
+});
 
 test('all primary controls, tabs and desktop bridge actions work', async ({ page }) => {
   const pageErrors = [];

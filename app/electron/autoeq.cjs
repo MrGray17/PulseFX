@@ -95,7 +95,9 @@ function parseRecommendedIndex(markdown) {
   const models = [];
   const seen = new Set();
   for (const line of markdown.split(/\r?\n/)) {
-    const match = line.match(/^- \[([^\]]+)]\(\.\/([^)]+)\)\s*$/);
+    // The pinned index uses literal parentheses in ANC/ear-pad variants. Match
+    // the final link delimiter instead of treating the first ')' as the end.
+    const match = line.match(/^- \[([^\]]+)]\(\.\/(.+)\)\s*$/);
     if (!match) continue;
     const modelPath = decodeCatalogPath(match[2]);
     if (!modelPath || seen.has(modelPath)) continue;

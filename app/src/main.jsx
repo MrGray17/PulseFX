@@ -8,6 +8,7 @@ import {
 import { pulsefxApi } from './pulsefxApi.js';
 import { AdaptiveTools } from './adaptiveTools.jsx';
 import { SignatureModeControl } from './signatureModeControl.jsx';
+import { StreamHealth } from './streamHealth.js';
 import './styles.css';
 import { normalizeProfiles, normalizeProfile, speakerValues, speakerNames, eqAnchors, setCoarseBand, signaturePreferences } from './audioProfiles.js';
 
@@ -638,7 +639,16 @@ function App() {
 
   const healthError = hostError || status.error;
   const stats = status.stats ?? {};
-  const hasDrops = (stats.underruns ?? 0) > 0 || (stats.overruns ?? 0) > 0;
+  const streamHealth = useRef(new StreamHealth());
+  const [hasDrops, setHasDrops] = useState(false);
+  useEffect(() => {
+    const remaining = streamHealth.current.observe(status, performance.now());
+    setHasDrops(remaining > 0);
+    if (remaining > 0) {
+      const timer = setTimeout(() => setHasDrops(false), remaining);
+      return () => clearTimeout(timer);
+    }
+  }, [status]);
 
   return <main className="app-shell">
     <audio ref={audioRef} src={mediaSource || undefined} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onTimeUpdate={(event) => setMediaTime(event.currentTarget.currentTime)} onDurationChange={(event) => setMediaDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onEnded={() => { if (mediaKind === 'local') nextTrack(); else setIsPlaying(false); }}/>

@@ -4,6 +4,7 @@
 #include <Audiopolicy.h>
 #include <Mmdeviceapi.h>
 #include <Windows.h>
+#include <endpointvolume.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <map>
@@ -127,6 +128,12 @@ std::vector<AudioSessionInfo> enumerateAudioSessions(const std::wstring& renderD
             info.muted = info.muted && muted != FALSE;
         }
         info.active = info.active || state == AudioSessionStateActive;
+        ComPtr<IAudioMeterInformation> meter;
+        float peak=0;
+        if(SUCCEEDED(control.As(&meter)) && SUCCEEDED(meter->GetPeakValue(&peak))) {
+            info.meterAvailable=true;
+            info.peak=std::max(info.peak,std::clamp(peak,0.0f,1.0f));
+        }
         info.audibleActive = info.audibleActive || (state == AudioSessionStateActive && !muted && volume > 0.001f);
 
         if (info.name.empty()) {

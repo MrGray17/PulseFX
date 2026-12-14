@@ -2,7 +2,7 @@
   "name": "pulsefx-control",
   "productName": "PulseFX",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "PulseFX system-wide audio enhancement controller",
   "main": "electron/main.cjs",
   "type": "module",
@@ -10,7 +10,7 @@
     "dev:web": "vite --host 127.0.0.1",
     "dev:electron": "wait-on http://127.0.0.1:5173 && electron . --dev",
     "dev": "concurrently -k -n web,desktop \"npm:dev:web\" \"npm:dev:electron\"",
-    "build": "node electron/nativeCommandPolicy.test.cjs && node electron/backgroundClient.test.cjs && node electron/startup.test.cjs && node src/audioProfiles.test.js && vite build",
+    "build": "node electron/nativeCommandPolicy.test.cjs && node electron/backgroundClient.test.cjs && node electron/startup.test.cjs && node electron/autoeq.test.cjs && node src/audioProfiles.test.js && node src/streamHealth.test.js && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test:ui": "playwright test",
     "test:desktop-runtime": "node electron/desktopRuntimeSmoke.cjs",
@@ -57,18 +57,31 @@
       {
         "from": "driver-package",
         "to": "driver",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "fileAssociations": [
       {
-        "ext": ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "webm"],
+        "ext": [
+          "mp3",
+          "wav",
+          "flac",
+          "m4a",
+          "aac",
+          "ogg",
+          "opus",
+          "webm"
+        ],
         "name": "PulseFX Audio",
         "description": "Audio file"
       }
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "artifactName": "PulseFX-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {

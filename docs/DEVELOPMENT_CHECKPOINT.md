@@ -140,3 +140,40 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
   Do not rerun this audible harness without the explicit user confirmation.
 - Remaining non-runtime helper fixes are on integration/windows-runtime-baseline;
   tested app binaries correspond to runtime commit 1735ad9, not later helper edits.
+
+## Follow-up: user's missing enhancement, dropout banner and AutoEq failure
+
+- Windows multimedia playback is now CABLE Input and routingActive is true.
+  Read-only session enumeration found Brave on CABLE Input and only the native
+  worker on AB13X, with active peak meters. No generated sound or recording was
+  used. This supports the expected routing but does not prove audible benefit.
+- The user's On/Off comparison still produced **no perceived difference** after
+  Signature was enabled. Keep this issue open. Later state reads showed Manual
+  and master bypass again while the user explored controls; do not treat setting
+  Signature once as validation of the full user experience.
+- Eleven cumulative underruns and three capture discontinuities stayed unchanged
+  during the initial sampling window. The header incorrectly reported historical
+  counts forever. New health tracking baselines reconnects, warns for ten seconds
+  after observed increases, and keeps cumulative totals visible. Unit and actual
+  browser regression tests pass.
+- The old drift target used four times allocated render capacity: 2238 * 4 frames
+  on AB13X, targeting about 186.5 ms of queue. Live queue readings grew toward
+  that value. The update uses three scheduling periods (30 ms minimum), primes
+  its reserve immediately and prevents controller windup. Hardware behavior of
+  this change must be verified after upgrading the active native worker.
+- Added allocation-free input/output/difference RMS telemetry and Diagnostics
+  meters, validated with offline multitone samples at 44.1/48/96 kHz. These are
+  signal-path diagnostics, not listening scores or evidence of superiority.
+- AutoEq's parser rejected literal parentheses in ANC/pad variant paths. Fixed
+  delimiter handling; the actual pinned upstream index now parses all 6033
+  entries. The catalog contains no AB13X name match. No unrelated correction has
+  been selected. Parser regressions include nested parentheses and duplicates.
+- Version 0.2.1 software checks: 13 native suites and all 20 previous UI tests
+  passed; the added recent-vs-historical dropout UI regression also passed.
+  User-mode installer and ZIP are built. The actual packaged 0.2.1 UI/IPC loaded
+  all 6033 catalog entries and correctly found no AB13X match without changing
+  the active installed worker or its controls (`artifacts/autoeq-runtime-NwS6Pq`).
+  Installing requires the existing
+  guarded stop: physical Windows playback defaults before stopping the native
+  engine. Preserve that guard and the user's volume; do not kill the active
+  worker to bypass it. Runtime meters and audible behavior remain unverified.

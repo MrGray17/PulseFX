@@ -20,6 +20,9 @@ void requireFiniteTelemetry(const pulsefx::windows::BridgeTelemetrySnapshot& tel
     require(std::isfinite(telemetry.limiterGainReductionDb), "limiter telemetry was non-finite");
     require(std::isfinite(telemetry.headroomStress), "headroom telemetry was non-finite");
     require(std::isfinite(telemetry.masterWetMix), "master wet telemetry was non-finite");
+    require(std::isfinite(telemetry.drySignalRms), "dry signal meter was non-finite");
+    require(std::isfinite(telemetry.outputSignalRms), "output signal meter was non-finite");
+    require(std::isfinite(telemetry.enhancementDeltaRms), "processing difference meter was non-finite");
     require(telemetry.masterWetMix >= 0.0f && telemetry.masterWetMix <= 1.0f, "master wet telemetry escaped bounds");
 }
 }

@@ -66,6 +66,18 @@ void testPcm16DecodeCoversFullScaleAndChannelOrder() {
     require(output[5] > 0.0f, "PCM16 least-significant positive sample lost");
 }
 
+void testClockControllerRecoversAfterSaturation() {
+    pulsefx::windows::ClockDriftController controller;
+    controller.prepare(48000.0f, 1440);
+    for (int i = 0; i < 600; ++i) controller.update(14400);
+    // A recovered/low queue must reverse correction promptly instead of
+    // continuing to drain it with a wound-up integral.
+    for (int i = 0; i < 20; ++i) controller.update(720);
+    require(controller.correctionPpm() < 0.0f, "clock integral remained saturated after recovery");
+    controller.reset();
+    require(controller.correctionPpm() == 0.0f, "idle reset retained clock correction");
+}
+
 void testFloatDecodeIsBitPreserving() {
     const std::array<float, 4> input{0.25f, -0.5f, 0.75f, -1.0f};
     std::array<float, 4> output{};
@@ -80,6 +92,7 @@ int main() {
     testRelayStartsIdle();
     testClockControllerStaysNominalAtTarget();
     testClockControllerCorrectsBothDirections();
+    testClockControllerRecoversAfterSaturation();
     testPcm16DecodeCoversFullScaleAndChannelOrder();
     testFloatDecodeIsBitPreserving();
     return 0;

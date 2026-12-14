@@ -13,6 +13,9 @@ std::atomic<std::uint32_t> gProcessorLatencyFrames{0};
 std::atomic<float> gLimiterGainReductionDb{0.0f};
 std::atomic<float> gHeadroomStress{0.0f};
 std::atomic<float> gMasterWetMix{0.0f};
+std::atomic<float> gDrySignalRms{0.0f};
+std::atomic<float> gOutputSignalRms{0.0f};
+std::atomic<float> gEnhancementDeltaRms{0.0f};
 
 bool sameCorrectionBand(const CorrectionBand& a, const CorrectionBand& b) noexcept {
     return a.frequency == b.frequency &&
@@ -144,6 +147,9 @@ void ApoProcessorBridge::publishTelemetry() noexcept {
     gLimiterGainReductionDb.store(std::isfinite(reduction) ? reduction : 0.0f, std::memory_order_relaxed);
     gHeadroomStress.store(std::isfinite(stress) ? stress : 0.0f, std::memory_order_relaxed);
     gMasterWetMix.store(std::isfinite(wet) ? wet : 0.0f, std::memory_order_relaxed);
+    gDrySignalRms.store(processor_.drySignalRms(),std::memory_order_relaxed);
+    gOutputSignalRms.store(processor_.outputSignalRms(),std::memory_order_relaxed);
+    gEnhancementDeltaRms.store(processor_.enhancementDeltaRms(),std::memory_order_relaxed);
 }
 
 BridgeTelemetrySnapshot ApoProcessorBridge::telemetry() noexcept {
@@ -154,6 +160,9 @@ BridgeTelemetrySnapshot ApoProcessorBridge::telemetry() noexcept {
         gLimiterGainReductionDb.load(std::memory_order_relaxed),
         gHeadroomStress.load(std::memory_order_relaxed),
         gMasterWetMix.load(std::memory_order_relaxed),
+        gDrySignalRms.load(std::memory_order_relaxed),
+        gOutputSignalRms.load(std::memory_order_relaxed),
+        gEnhancementDeltaRms.load(std::memory_order_relaxed),
     };
 }
 
