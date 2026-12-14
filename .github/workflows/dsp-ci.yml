@@ -51,6 +51,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./windows/host/host_process_smoke.ps1 -HostPath './build/Debug/pulsefx_audio_host.exe'
+      - name: Verify independent engine reconnect, persistence and crash recovery
+        if: matrix.os == 'windows-latest' && matrix.relay == 'ON'
+        shell: pwsh
+        run: ./windows/host/background_host_smoke.ps1 -HostPath './build/Debug/pulsefx_audio_host.exe'
 
   driver:
     strategy:
@@ -93,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test A/B reference analyzer
-        run: python tools/tests/test_audio_lab.py
+        run: python -m unittest discover -s tools/tests -p 'test_*.py'
 
   desktop:
     runs-on: windows-latest
@@ -181,6 +185,11 @@ jobs:
       - name: Build renderer
         working-directory: app
         run: npm run build
+      - name: Verify actual Electron termination and native recovery
+        if: matrix.arch == 'x64'
+        working-directory: app
+        shell: pwsh
+        run: npm run test:desktop-runtime
       - name: Build architecture-specific NSIS installer
         working-directory: app
         env:
@@ -235,3 +244,39 @@ jobs:
           path: app/release/PulseFX-Setup-*-${{ matrix.arch }}.exe
           if-no-files-found: error
           retention-days: 7
+
+
+  package-user-mode:
+    runs-on: windows-latest
+    needs: [native, desktop, quality-lab]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native user-mode engine
+        run: |
+          cmake -S . -B build -A x64 -DPULSEFX_BUILD_WASAPI_RELAY=ON
+          cmake --build build --config Release --target pulsefx_audio_host
+      - name: Install desktop dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Build user-mode installer and ZIP
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:user-mode
+      - name: Test actual desktop and native lifecycle
+        working-directory: app
+        run: npm run test:desktop-runtime
+      - name: Verify no kernel driver is bundled
+        shell: pwsh
+        run: |
+          $resources = 'app/release-user-mode/win-unpacked/resources'
+          if (-not (Test-Path "$resources/native/pulsefx_audio_host.exe")) { throw 'Native engine missing' }
+          if (Get-ChildItem $resources -Recurse -File | Where-Object {$_.Extension -in '.sys','.cat','.inf'}) { throw 'Unexpected kernel driver in user-mode package' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulsefx-user-mode-x64
+          path: |
+            app/release-user-mode/PulseFX-UserMode-*.exe
+            app/release-user-mode/PulseFX-UserMode-*.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-async function installDesktopMock(page) {
-  await page.addInitScript(() => {
+async function installDesktopMock(page, saved = {}) {
+  await page.addInitScript((initialSettings) => {
     const calls = [];
     const listeners = { event: [], host: [], quick: [] };
     const push = (kind, payload = {}) => { calls.push({ kind, ...payload }); };
@@ -48,7 +48,7 @@ async function installDesktopMock(page) {
       },
       async loadSettings() {
         push('loadSettings');
-        return {};
+        return initialSettings;
       },
       async saveSettings(settings) {
         push('saveSettings', { settings });
@@ -69,6 +69,8 @@ async function installDesktopMock(page) {
         const name = modelPath.endsWith('studio-one') ? 'Acme Studio One' : 'Acme Travel Two';
         return { ok: true, revision: '7ae0f56d-test-revision', model: { path: modelPath, name }, preampDb: -4.2, filters: 10 };
       },
+      async getLoginState() { return {available:true,enabled:false}; },
+      async setLoginState(enabled) { push('setLoginState',{enabled}); return {available:true,enabled}; },
       async openAudioFiles() {
         push('openAudioFiles');
         return [
@@ -106,7 +108,7 @@ async function installDesktopMock(page) {
       this.__pulsefxPaused = true;
       this.dispatchEvent(new Event('pause'));
     };
-  });
+  }, saved);
 }
 
 async function setRange(locator, value) {
@@ -253,14 +255,26 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
 
   await page.getByRole('button', { name: 'Night Mode' }).click();
   await expectNativeCommand(page, 'night', (args) => args[0] === true);
-  await expectNativeCommand(page, 'ambience', (args) => Number(args[0]) === 0);
+  await expect(page.getByRole('button', { name: 'Ambience' })).toHaveAttribute('aria-pressed', 'true');
+  await setRange(page.getByLabel('Night Mode intensity'), 73);
+  await expectNativeCommand(page, 'dynamics', (args) => Math.abs(Number(args[0]) - 0.73) < 0.001);
+  await page.getByRole('button', { name: '3D Surround' }).click();
+  await expect(page.getByRole('button', { name: 'Night Mode' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Ambience' })).toHaveAttribute('aria-pressed', 'false');
+
+  await page.getByRole('button', { name: 'Bass Boost' }).click();
+  await setRange(page.getByLabel('Bass Boost intensity'), 62);
+  await expectNativeCommand(page, 'bass', (args) => Math.abs(Number(args[0]) - 0.62) < 0.001);
+  await page.getByRole('button', { name: 'Clarity' }).click();
+  await setRange(page.getByLabel('Clarity intensity'), 39);
+  await expectNativeCommand(page, 'clarity', (args) => Math.abs(Number(args[0]) - 0.39) < 0.001);
 
   await page.getByRole('button', { name: 'Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) === 0);
   await page.getByRole('button', { name: 'Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) > 0);
 
-  await page.getByRole('button', { name: 'Spatial' }).click();
+  await page.getByRole('button', { name: 'Spatial', exact: true }).click();
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) > 0);
 
   await page.getByRole('button', { name: 'Equalizer' }).click();
@@ -359,4 +373,104 @@ test('critical UI remains usable at the minimum supported window size', async ({
   await expect(page.locator('.sidebar')).toBeVisible();
   await expect(page.locator('button.master')).toBeVisible();
   expect(pageErrors).toEqual([]);
+});
+test('audio profiles, grouped equalizer and virtual speaker levels', async ({ page }) => {
+  const errors=[]; await openReadyApp(page,errors);
+  await setRange(page.getByLabel('Center level'),0.4);
+  await expectNativeCommand(page,'speaker_gains',args=>args.length===8 && Number(args[2])===0.4);
+  await page.getByRole('button',{name:'Equalizer'}).click();
+  await page.getByRole('button',{name:'10-band view'}).click();
+  await setRange(page.getByLabel('Coarse 1k Hz'),4);
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===17&&Number(args[1])===4);
+  await page.getByRole('button',{name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Evening');
+  await page.getByRole('button',{name:'Save profile'}).click();
+  await expect(page.getByRole('button',{name:'Load Evening'})).toBeVisible();
+  await page.getByRole('button',{name:'Load Evening'}).click();
+  await expect(page.getByText('Loaded Evening')).toBeVisible();
+  await page.getByRole('button',{name:'Delete Evening'}).click();
+  await expect(page.getByRole('button',{name:'Load Evening'})).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('adaptive scene and interactive preferences reach the native host', async ({page})=>{
+  const errors=[]; await openReadyApp(page,errors);
+  await page.getByLabel('Listening scene').selectOption('auto');
+  await expectNativeCommand(page,'content_intent',args=>args[0]==='auto');
+  await page.getByLabel('Interactive processing').check();
+  await expectNativeCommand(page,'interactive',args=>args[0]===true);
+  await setRange(page.getByLabel('Spatial timing'),1.1);
+  await expectNativeCommand(page,'spatial_tuning',args=>Math.abs(Number(args[0])-1.1)<0.001);
+  expect(errors).toEqual([]);
+});
+
+test('startup is explicitly opt-in',async ({page})=>{
+  const errors=[];await openReadyApp(page,errors);
+  await page.getByRole('button',{name:'Settings'}).click();
+  await page.getByRole('button',{name:'Enable startup'}).click();
+  await expect(page.getByRole('button',{name:'Disable startup'})).toBeEnabled();
+  expect((await getCalls(page,'setLoginState')).at(-1)?.enabled).toBe(true);
+  await page.getByRole('button',{name:'Disable startup'}).click();
+  await expect(page.getByRole('button',{name:'Enable startup'})).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+
+test('tray sound actions cannot race a profile headphone transaction', async ({page}) => {
+  const errors = []; await openReadyApp(page, errors);
+  await page.getByRole('button', {name:'Headphones',exact:true}).click();
+  await page.getByLabel('Search headphone models').focus();
+  await page.getByRole('option', {name:'Acme Studio One'}).click();
+  await page.getByRole('button', {name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Studio');
+  await page.getByRole('button', {name:'Save profile'}).click();
+  await page.evaluate(() => {
+    const original = window.pulsefx.applyHeadphoneProfile;
+    window.pulsefx.applyHeadphoneProfile = path => new Promise(resolve => {
+      window.__finishProfile = async () => resolve(await original(path));
+    });
+  });
+  await page.getByRole('button', {name:'Load Studio'}).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__finishProfile)).toBe('function');
+  const before = (await getCalls(page, 'command')).filter(c=>c.name==='eq').length;
+  await page.evaluate(() => {
+    window.__emitQuickAction({action:'preset',preset:'Deep'});
+    window.__emitQuickAction({action:'effect',id:'surround',enabled:true});
+  });
+  expect((await getCalls(page, 'command')).filter(c=>c.name==='eq').length).toBe(before);
+  await page.evaluate(() => window.__finishProfile());
+  await expect(page.getByText('Loaded Studio')).toBeVisible();
+  await page.evaluate(() => window.__emitQuickAction({action:'preset',preset:'Deep'}));
+  await expect(page.getByRole('heading',{name:'31-band equalizer',exact:true})).toBeVisible();
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===0 && Number(args[1])===5);
+  expect(errors).toEqual([]);
+});
+
+test('reconnecting to a restored engine does not resend a stale startup profile', async ({page})=>{
+  await installDesktopMock(page,{engineRestored:true,mode:'manual',enabled:false,preamp:2.5,preset:'Custom',eq:Array(31).fill(0)});
+  await page.goto('/');
+  await expect(page.locator('button.master')).toContainText('Off');
+  await expect(page.getByRole('button',{name:'Manual mode'})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=> (await getCalls(page,'command')).some(x=>x.name==='status')).toBe(true);
+  const calls=await getCalls(page,'command');
+  expect(calls.every(x=>['status','devices','apps'].includes(x.name))).toBe(true);
+});
+
+
+test('interrupted first initialization completes missing native controls',async({page})=>{
+  await installDesktopMock(page,{engineRestored:false,mode:'manual',enabled:false,preamp:2.5,preset:'Flat',eq:Array(31).fill(0),engineCommands:[{name:'enabled',args:['false']}]});
+  await page.goto('/');
+  await expectNativeCommand(page,'preamp',args=>Number(args[0])===2.5);
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===30);
+  await expectNativeCommand(page,'engine_ready',args=>Number(args[0])===1);
+});
+
+test('unknown restored headphone identity cannot become a misleading saved profile',async({page})=>{
+  await installDesktopMock(page,{engineRestored:true,mode:'manual',headphoneEq:true,headphoneIdentityUnknown:true,headphoneModelPath:'',eq:Array(31).fill(0)});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Unknown model');
+  await page.getByRole('button',{name:'Save profile'}).click();
+  await expect(page.getByText('Select the exact headphone model before saving a full sound profile.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Load Unknown model'})).toHaveCount(0);
 });

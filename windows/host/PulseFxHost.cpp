@@ -2,13 +2,17 @@
 
 #include "AudioDeviceCatalog.h"
 #include "AudioSessionMixer.h"
+#include "ContentIntent.h"
 #include "HeadphoneProfileCommand.h"
 #include "HostProtocol.h"
+#include "BackgroundHost.h"
 #include "../relay/WasapiRelay.h"
+#include "pulsefx/ScenePolicy.h"
 #include "pulsefx/SignatureControls.h"
 #include "pulsefx/SignatureDeviceAnalysis.h"
 #include "pulsefx/SignatureSpatialProfileBank.h"
 #include <Windows.h>
+#include <psapi.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,6 +23,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pulsefx::windows {
 namespace {
@@ -41,6 +46,26 @@ bool parseUint32(const std::string& value, std::uint32_t& result) {
     }
 }
 
+bool parseContentClass(const std::string& value, ContentClass& result) noexcept {
+    if (value == "general") { result = ContentClass::General; return true; }
+    if (value == "music") { result = ContentClass::Music; return true; }
+    if (value == "movie") { result = ContentClass::Movie; return true; }
+    if (value == "game") { result = ContentClass::Game; return true; }
+    if (value == "voice") { result = ContentClass::Voice; return true; }
+    return false;
+}
+
+const char* contentClassName(ContentClass content) noexcept {
+    switch (content) {
+        case ContentClass::Music: return "music";
+        case ContentClass::Movie: return "movie";
+        case ContentClass::Game: return "game";
+        case ContentClass::Voice: return "voice";
+        case ContentClass::General: break;
+    }
+    return "general";
+}
+
 std::string quoted(const std::string& value) {
     return "\"" + jsonEscape(value) + "\"";
 }
@@ -61,6 +86,15 @@ const char* knowledgeName(DeviceKnowledge knowledge) noexcept {
         case DeviceKnowledge::Unknown: break;
     }
     return "unknown";
+}
+
+bool sameSceneSelection(const SceneSelection& a, const SceneSelection& b) noexcept {
+    return a.matched == b.matched &&
+        a.processKey == b.processKey &&
+        a.processId == b.processId &&
+        a.content == b.content &&
+        a.lowLatency == b.lowLatency &&
+        a.priority == b.priority;
 }
 
 class PulseFxHost {
@@ -92,6 +126,9 @@ public:
         relay_.stop();
     }
 
+    void setBackgroundMode() noexcept { backgroundMode_ = true; }
+    void setRestoringState(bool restoring) noexcept { restoringState_ = restoring; }
+
     bool shouldStop() const noexcept { return stopRequested_.load(std::memory_order_acquire); }
 
     std::string handle(const HostCommand& command) {
@@ -101,16 +138,34 @@ public:
         if (command.name == "status") return statusJsonLocked();
         if (command.name == "devices") return devicesJsonLocked();
         if (command.name == "apps") return appsJsonLocked();
+        if (command.name == "engine_ready") {
+            if (command.args.size()!=1 || command.args[0]!="1") return errorJson("invalid initialization marker");
+            return ackJson("engine_ready");
+        }
         if (command.name == "quit") {
+            if (backgroundMode_ && !safeToStopVirtualRelay()) return errorJson("Select a physical Windows playback device for all default audio roles before stopping PulseFX. Disable enhancement instead to keep audio flowing.");
             stopRequested_.store(true, std::memory_order_release);
             return ackJson("quit");
         }
         if (command.name == "mode") return handleModeLocked(command);
+        if (command.name == "source") return handleSourceLocked(command);
+        if (command.name == "speaker_gains") return handleSpeakerGainsLocked(command);
+        if (command.name == "content_intent") return handleContentIntentLocked(command);
+        if (command.name == "interactive") return handleInteractiveLocked(command);
+        if (command.name == "spatial_tuning") return handleSpatialTuningLocked(command);
+        if (command.name == "content") return handleContentLocked(command);
+        if (command.name == "low_latency") return handleLowLatencyLocked(command);
+        if (command.name == "signature_strength") return handleSignatureStrengthLocked(command);
+        if (command.name == "scene_enable") return handleSceneEnableLocked(command);
+        if (command.name == "scene_set") return handleSceneSetLocked(command);
+        if (command.name == "scene_remove") return handleSceneRemoveLocked(command);
+        if (command.name == "scene_clear") return handleSceneClearLocked(command);
+        if (command.name == "spatial_calibration") return handleSpatialCalibrationLocked(command);
         if (command.name == "output") return handleOutputLocked(command);
         if (command.name == "enabled") return handleBoolControlLocked(command, "enabled");
         if (command.name == "night") return handleBoolControlLocked(command, "night");
         if (command.name == "headphone_enable") return handleBoolControlLocked(command, "headphone_enable");
-        if (command.name == "headphone_profile") return handleHeadphoneProfileLocked(command);
+        if (command.name == "headphone_profile" || command.name == "headphone_profile_named") return handleHeadphoneProfileLocked(command);
         if (command.name == "preamp" || command.name == "bass" || command.name == "clarity" ||
             command.name == "fidelity" || command.name == "spatial" || command.name == "surround" ||
             command.name == "ambience" || command.name == "dynamics" || command.name == "pitch") {
@@ -138,11 +193,18 @@ private:
         control_.spatialProfileRevision = 0;
     }
 
+    SpatialProfileTuning activeCalibrationLocked() const noexcept {
+        return calibrationEnabled_ ? calibrationTuning_ : SpatialProfileTuning{};
+    }
+
     void syncSpatialProfilesLocked(
         std::uint32_t sampleRate,
         const SpatialProfileTuning& signatureTuning) {
         if (sampleRate == 0) return;
-        spatialProfiles_.update(static_cast<float>(sampleRate), signatureTuning);
+        spatialProfiles_.update(
+            static_cast<float>(sampleRate),
+            signatureTuning,
+            activeCalibrationLocked());
         if (!spatialProfiles_.valid() ||
             static_cast<std::uint32_t>(std::lround(spatialProfiles_.sampleRate())) != sampleRate) return;
 
@@ -152,9 +214,27 @@ private:
     }
 
     std::uint32_t activeSourceSampleRateLocked() const noexcept {
-        if (sourceId_.empty()) return 0;
+        const auto telemetry = ApoProcessorBridge::telemetry();
+        if (telemetry.sampleRate != 0) return telemetry.sampleRate;
+        if (sourceId_.empty()) return publishedSpatialSampleRate_;
         const auto resolved = renderDeviceSampleRate(sourceId_);
         return resolved != 0 ? resolved : publishedSpatialSampleRate_;
+    }
+
+    ContentClass effectiveContentLocked() const {
+        if (sceneAutomationEnabled_ && activeScene_.matched) return activeScene_.content;
+        if (!autoContent_) return defaultContent_;
+        if (sourceId_.empty()) return ContentClass::General;
+        std::vector<std::wstring> active;
+        for (const auto& session : enumerateAudioSessions(sourceId_)) {
+            if (session.audibleActive && session.processId != 0) active.push_back(session.processName);
+        }
+        return inferMixedContent(active);
+    }
+
+    bool effectiveLowLatencyLocked() const noexcept {
+        return sceneAutomationEnabled_ && activeScene_.matched
+            ? activeScene_.lowLatency : defaultLowLatency_;
     }
 
     void applySignatureLocked(
@@ -164,10 +244,14 @@ private:
         SignatureInputs inputs = makeSignatureInputsFromHeadphoneProfile(
             manualControl_.headphoneProfile,
             endpointVolume);
-        inputs.content = ContentClass::General;
-        inputs.lowLatency = false;
-
-        const auto compiled = compileSignatureControls(inputs, manualControl_.processor);
+        inputs.content = effectiveContentLocked();
+        inputs.lowLatency = effectiveLowLatencyLocked();
+        inputs.strength = signatureStrength_;
+        auto compiled = compileSignatureControls(inputs, manualControl_.processor);
+        compiled.spatial.itdScale *= listenerTuning_.itdScale;
+        compiled.spatial.contralateralGain *= listenerTuning_.contralateralGain;
+        compiled.spatial = sanitizeSpatialProfileTuning(compiled.spatial);
+        if (inputs.lowLatency) compiled.processor.pitchSemitones = 0.0f;
         syncSpatialProfilesLocked(sampleRate, compiled.spatial);
 
         ApoControlState next = manualControl_;
@@ -179,13 +263,12 @@ private:
             next.spatialProfile = spatialProfiles_.signatureProfile();
             next.spatialProfileRevision = spatialProfiles_.signatureRevision();
         } else {
-            // Never publish a stale profile for a stream rate we could not
-            // resolve. A fresh bridge then keeps its own rate-correct default.
             next.spatialProfileRevision = 0;
         }
         control_ = next;
         signatureInputs_ = inputs;
         signaturePlan_ = makeAdaptiveSignature(inputs);
+        signaturePlan_.spatial = compiled.spatial;
         lastSignatureEndpointVolume_ = inputs.endpointVolume;
         if (push) pushControlLocked();
     }
@@ -195,8 +278,35 @@ private:
         const float volume = endpointVolumeScalar(destinationId_, lastSignatureEndpointVolume_);
         const auto sampleRate = activeSourceSampleRateLocked();
         const bool rateChanged = sampleRate != 0 && sampleRate != publishedSpatialSampleRate_;
-        if (std::abs(volume - lastSignatureEndpointVolume_) < 0.04f && !rateChanged) return;
+        if (std::abs(volume - lastSignatureEndpointVolume_) < 0.04f && !rateChanged && effectiveContentLocked() == signatureInputs_.content) return;
         applySignatureLocked(volume, sampleRate, true);
+    }
+
+    void refreshSceneLocked() {
+        SceneSelection next{};
+        if (sceneAutomationEnabled_ && !sceneRules_.empty() && !sourceId_.empty()) {
+            const auto sessions = enumerateAudioSessions(sourceId_);
+            std::vector<SceneSession> candidates;
+            candidates.reserve(sessions.size());
+            for (const auto& session : sessions) {
+                candidates.push_back({
+                    utf8FromWide(session.processName),
+                    session.processId,
+                    session.audibleActive,
+                    session.muted,
+                    session.volume,
+                });
+            }
+            next = chooseScene(sceneRules_, candidates);
+        }
+        if (sameSceneSelection(next, activeScene_)) return;
+        activeScene_ = next;
+        if (mode_ == ProcessingMode::Signature) {
+            const float volume = destinationId_.empty()
+                ? lastSignatureEndpointVolume_
+                : endpointVolumeScalar(destinationId_, lastSignatureEndpointVolume_);
+            applySignatureLocked(volume, activeSourceSampleRateLocked(), true);
+        }
     }
 
     bool ensureRelayLocked() {
@@ -212,18 +322,7 @@ private:
             return false;
         }
 
-        // In Auto mode, follow a real Windows physical default while one
-        // exists. Once PulseFX Output itself becomes the Windows default there
-        // is no longer a physical endpoint carrying the default flag, so keep
-        // the already-working physical sink as the temporary fallback instead
-        // of jumping to whichever endpoint happens to enumerate first. If that
-        // sink disappears, choosePhysicalOutputId() still falls through to the
-        // remaining available physical device.
-        std::wstring routingPreference = preferredDestinationId_;
-        if (routingPreference.empty() && !destinationId_.empty() && defaultRenderDeviceId() == nextSource) {
-            routingPreference = destinationId_;
-        }
-        const std::wstring nextDestination = choosePhysicalOutputId(routingPreference);
+        const std::wstring nextDestination = choosePhysicalOutputId(preferredDestinationId_, destinationId_);
         if (nextDestination.empty() || nextDestination == nextSource) {
             relay_.stop();
             sourceId_ = nextSource;
@@ -239,12 +338,7 @@ private:
 
         const std::uint32_t nextSampleRate = renderDeviceSampleRate(nextSource);
         relay_.stop();
-        if (nextSampleRate == 0) {
-            // A new relay must never inherit an HRTF designed for an old stream
-            // rate. Revision zero lets the freshly prepared bridge use its own
-            // exact-rate default until the control thread can resolve the mix.
-            clearSpatialPublicationLocked();
-        }
+        if (nextSampleRate == 0) clearSpatialPublicationLocked();
 
         if (mode_ == ProcessingMode::Signature) {
             applySignatureLocked(
@@ -262,13 +356,14 @@ private:
         if (!relay_.start(nextSource, nextDestination, config)) {
             sourceId_ = nextSource;
             destinationId_ = nextDestination;
-            lastError_ = "WASAPI relay failed to start";
+            lastError_ = "WASAPI relay failed to start (HRESULT " + std::to_string(relay_.stats().lastErrorHresult) + ")";
             return false;
         }
 
         sourceId_ = nextSource;
         destinationId_ = nextDestination;
         lastError_.clear();
+        ++streamGeneration_;
         return true;
     }
 
@@ -279,11 +374,61 @@ private:
             try {
                 std::lock_guard<std::mutex> lock(mutex_);
                 ensureRelayLocked();
+                refreshSceneLocked();
             } catch (...) {
                 // The next watchdog pass retries. Never terminate the host from
-                // an environmental device-enumeration failure.
+                // an environmental device/session-enumeration failure.
             }
         }
+    }
+
+    void refreshSignatureAfterPreferenceLocked() {
+        if (mode_ == ProcessingMode::Signature)
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+    }
+    std::string handleContentIntentLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("content_intent expects one value");
+        const auto& value = command.args[0];
+        ContentClass next = ContentClass::General;
+        if (value == "music") next = ContentClass::Music;
+        else if (value == "movie") next = ContentClass::Movie;
+        else if (value == "game") next = ContentClass::Game;
+        else if (value == "voice") next = ContentClass::Voice;
+        else if (value != "general" && value != "auto") return errorJson("invalid content intent");
+        autoContent_ = value == "auto";
+        defaultContent_ = next;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("content_intent");
+    }
+    std::string handleInteractiveLocked(const HostCommand& command) {
+        bool value = false;
+        if (command.args.size() != 1 || !parseBool(command.args[0], value)) return errorJson("interactive expects boolean");
+        defaultLowLatency_ = value;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("interactive");
+    }
+    std::string handleSpatialTuningLocked(const HostCommand& command) {
+        float itd = 0.0f, cross = 0.0f;
+        if (command.args.size() != 2 || !parseFiniteFloat(command.args[0], itd) ||
+            !parseFiniteFloat(command.args[1], cross) || itd < 0.8f || itd > 1.2f ||
+            cross < 0.7f || cross > 1.2f) return errorJson("invalid listener spatial tuning");
+        listenerTuning_.itdScale = itd;
+        listenerTuning_.contralateralGain = cross;
+        refreshSignatureAfterPreferenceLocked();
+        return ackJson("spatial_tuning");
+    }
+    std::string handleSpeakerGainsLocked(const HostCommand& command) {
+        auto gains = manualControl_.speakerGains;
+        if (command.args.size() != gains.size()) return errorJson("speaker_gains expects eight values");
+        for (std::size_t index = 0; index < gains.size(); ++index) {
+            if (!parseFiniteFloat(command.args[index], gains[index]) || gains[index] < 0.0f || gains[index] > 1.0f) {
+                return errorJson("invalid speaker gain");
+            }
+        }
+        manualControl_.speakerGains = gains;
+        control_.speakerGains = gains;
+        pushControlLocked();
+        return ackJson("speaker_gains");
     }
 
     std::string handleModeLocked(const HostCommand& command) {
@@ -305,10 +450,150 @@ private:
         return errorJson("mode expects signature or manual");
     }
 
+    std::string handleContentLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("content expects general, music, movie, game, or voice");
+        ContentClass content{};
+        if (!parseContentClass(command.args[0], content)) return errorJson("invalid content class");
+        defaultContent_ = content;
+        autoContent_ = false;
+        if (mode_ == ProcessingMode::Signature && !(sceneAutomationEnabled_ && activeScene_.matched)) {
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+        }
+        return ackJson("content");
+    }
+
+    std::string handleLowLatencyLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("low_latency expects one boolean");
+        bool enabled = false;
+        if (!parseBool(command.args[0], enabled)) return errorJson("invalid low_latency value");
+        defaultLowLatency_ = enabled;
+        if (mode_ == ProcessingMode::Signature && !(sceneAutomationEnabled_ && activeScene_.matched)) {
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+        }
+        return ackJson("low_latency");
+    }
+
+    std::string handleSignatureStrengthLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("signature_strength expects one value");
+        float value = 1.0f;
+        if (!parseFiniteFloat(command.args[0], value)) return errorJson("invalid Signature strength");
+        signatureStrength_ = std::clamp(value, 0.50f, 1.25f);
+        if (mode_ == ProcessingMode::Signature) {
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+        }
+        return ackJson("signature_strength");
+    }
+
+    std::string handleSceneEnableLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("scene_enable expects one boolean");
+        bool enabled = false;
+        if (!parseBool(command.args[0], enabled)) return errorJson("invalid scene_enable value");
+        sceneAutomationEnabled_ = enabled;
+        refreshSceneLocked();
+        if (!enabled && mode_ == ProcessingMode::Signature) {
+            applySignatureLocked(lastSignatureEndpointVolume_, activeSourceSampleRateLocked(), true);
+        }
+        return ackJson("scene_enable");
+    }
+
+    std::string handleSceneSetLocked(const HostCommand& command) {
+        if (command.args.size() != 4) return errorJson("scene_set expects process, content, low_latency, priority");
+        const std::string processKey = normalizeSceneProcessKey(command.args[0]);
+        if (processKey.empty()) return errorJson("invalid scene process");
+        ContentClass content{};
+        if (!parseContentClass(command.args[1], content)) return errorJson("invalid scene content");
+        bool lowLatency = false;
+        if (!parseBool(command.args[2], lowLatency)) return errorJson("invalid scene low_latency");
+        std::uint32_t priority = 0;
+        if (!parseUint32(command.args[3], priority) || priority > 100) return errorJson("scene priority must be 0..100");
+
+        auto found = std::find_if(sceneRules_.begin(), sceneRules_.end(), [&](const SceneRule& rule) {
+            return normalizeSceneProcessKey(rule.processKey) == processKey;
+        });
+        SceneRule next{processKey, content, lowLatency, static_cast<int>(priority)};
+        if (found != sceneRules_.end()) *found = next;
+        else {
+            if (sceneRules_.size() >= 128) return errorJson("scene rule limit reached");
+            sceneRules_.push_back(std::move(next));
+        }
+        refreshSceneLocked();
+        return ackJson("scene_set");
+    }
+
+    std::string handleSceneRemoveLocked(const HostCommand& command) {
+        if (command.args.size() != 1) return errorJson("scene_remove expects one process");
+        const std::string processKey = normalizeSceneProcessKey(command.args[0]);
+        if (processKey.empty()) return errorJson("invalid scene process");
+        sceneRules_.erase(
+            std::remove_if(sceneRules_.begin(), sceneRules_.end(), [&](const SceneRule& rule) {
+                return normalizeSceneProcessKey(rule.processKey) == processKey;
+            }),
+            sceneRules_.end());
+        refreshSceneLocked();
+        return ackJson("scene_remove");
+    }
+
+    std::string handleSceneClearLocked(const HostCommand& command) {
+        if (!command.args.empty()) return errorJson("scene_clear expects no arguments");
+        sceneRules_.clear();
+        refreshSceneLocked();
+        return ackJson("scene_clear");
+    }
+
+    std::string handleSpatialCalibrationLocked(const HostCommand& command) {
+        if (command.args.size() != 5) {
+            return errorJson("spatial_calibration expects enabled, itd, ipsilateral, contralateral, trim_db");
+        }
+        bool enabled = false;
+        float itd = 1.0f;
+        float ipsilateral = 1.0f;
+        float contralateral = 1.0f;
+        float trimDb = 0.0f;
+        if (!parseBool(command.args[0], enabled) ||
+            !parseFiniteFloat(command.args[1], itd) ||
+            !parseFiniteFloat(command.args[2], ipsilateral) ||
+            !parseFiniteFloat(command.args[3], contralateral) ||
+            !parseFiniteFloat(command.args[4], trimDb)) {
+            return errorJson("invalid spatial calibration values");
+        }
+        calibrationEnabled_ = enabled;
+        calibrationTuning_ = sanitizeSpatialProfileTuning({itd, ipsilateral, contralateral, trimDb});
+
+        const auto sampleRate = activeSourceSampleRateLocked();
+        if (mode_ == ProcessingMode::Signature) {
+            applySignatureLocked(lastSignatureEndpointVolume_, sampleRate, true);
+        } else {
+            syncSpatialProfilesLocked(sampleRate, signaturePlan_.spatial);
+            control_ = manualControl_;
+            pushControlLocked();
+        }
+        return ackJson("spatial_calibration");
+    }
+
+    std::string handleSourceLocked(const HostCommand& command) {
+        if(command.args.size()!=1) return errorJson("source expects native or a supported silent virtual endpoint");
+        const auto name=wideFromUtf8(command.args[0]);
+        if(command.args[0]!="native" && name!=L"CABLE Input (VB-Audio Virtual Cable)")
+            return errorJson("Select the native endpoint or the supported VB-CABLE playback input; physical outputs cannot be sources");
+        if(!restoringState_ && command.args[0]!="native") {
+            const auto devices=enumerateRenderDevices();
+            if(std::count_if(devices.begin(),devices.end(),[&](const auto& d){return d.name==name && d.isVirtualTransport;})!=1)
+                return errorJson("The selected virtual playback source is missing or ambiguous");
+        }
+        configureExternalSourceName(command.args[0]=="native"?std::wstring{}:name);
+        if(restoringState_) return ackJson("source");
+        relay_.stop();sourceId_.clear();clearSpatialPublicationLocked();
+        ensureRelayLocked();
+        return statusJsonLocked();
+    }
+
     std::string handleOutputLocked(const HostCommand& command) {
         if (command.args.size() != 1) return errorJson("output expects one device id or auto");
         const std::wstring previous = preferredDestinationId_;
         preferredDestinationId_ = command.args[0] == "auto" ? std::wstring{} : wideFromUtf8(command.args[0]);
+        // Restore every control before starting WASAPI. A disconnected pinned
+        // output remains preferred while startup uses an available fallback.
+        if (restoringState_) return ackJson("output");
         if (!preferredDestinationId_.empty()) {
             const auto resolved = choosePhysicalOutputId(preferredDestinationId_);
             if (resolved != preferredDestinationId_) {
@@ -318,6 +603,7 @@ private:
         }
         relay_.stop();
         ensureRelayLocked();
+        refreshSceneLocked();
         return statusJsonLocked();
     }
 
@@ -356,7 +642,7 @@ private:
         if (command.name == "pitch") {
             value = std::clamp(value, -5.0f, 5.0f);
             manualControl_.processor.pitchSemitones = value;
-            control_.processor.pitchSemitones = value;
+            control_.processor.pitchSemitones = mode_ == ProcessingMode::Signature && effectiveLowLatencyLocked() ? 0.0f : value;
             pushControlLocked();
             return ackJson(command.name);
         }
@@ -392,11 +678,15 @@ private:
     }
 
     std::string handleHeadphoneProfileLocked(const HostCommand& command) {
-        // Parse into a copy first. Malformed remote/profile data can never leave
-        // half of a new filter bank active on the realtime thread.
         ApoControlState next = manualControl_;
         std::string error;
-        if (!applyHeadphoneProfileArgs(command.args, next, error)) return errorJson(error);
+        auto args = command.args;
+        if (command.name == "headphone_profile_named") {
+            if (args.size()<5 || args[0].empty() || args[0].size()>1024 || args[1].empty() || args[1].size()>200 || args[2].size()>100)
+                return errorJson("invalid headphone identity");
+            args.erase(args.begin(),args.begin()+3);
+        }
+        if (!applyHeadphoneProfileArgs(args, next, error)) return errorJson(error);
         manualControl_ = next;
         if (mode_ == ProcessingMode::Signature) {
             const float volume = destinationId_.empty()
@@ -407,7 +697,7 @@ private:
             control_ = manualControl_;
             pushControlLocked();
         }
-        return ackJson("headphone_profile");
+        return ackJson(command.name);
     }
 
     std::string handleAppVolumeLocked(const HostCommand& command) {
@@ -438,7 +728,9 @@ private:
             out << "{\"id\":" << quoted(utf8FromWide(device.id))
                 << ",\"name\":" << quoted(utf8FromWide(device.name))
                 << ",\"default\":" << (device.isDefault ? "true" : "false")
-                << ",\"pulsefx\":" << (device.isPulseFx ? "true" : "false") << '}';
+                << ",\"pulsefx\":" << (device.isPulseFx || device.isVirtualTransport ? "true" : "false")
+                << ",\"consoleDefault\":" << (device.isConsoleDefault ? "true" : "false")
+                << ",\"communicationsDefault\":" << (device.isCommunicationsDefault ? "true" : "false") << '}';
         }
         out << "]}";
         return out.str();
@@ -452,9 +744,11 @@ private:
             if (index) out << ',';
             const auto& session = sessions[index];
             out << "{\"pid\":" << session.processId
+                << ",\"processName\":" << quoted(utf8FromWide(session.processName))
                 << ",\"name\":" << quoted(utf8FromWide(session.name))
                 << ",\"volume\":" << session.volume
-                << ",\"muted\":" << (session.muted ? "true" : "false") << '}';
+                << ",\"muted\":" << (session.muted ? "true" : "false")
+                << ",\"active\":" << (session.active ? "true" : "false") << '}';
         }
         out << "]}";
         return out.str();
@@ -462,23 +756,45 @@ private:
 
     std::string statusJsonLocked() const {
         const RelayStats stats = relay_.stats();
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        memory.cb = sizeof(memory);
+        const bool memoryAvailable = K32GetProcessMemoryInfo(GetCurrentProcess(),
+            reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        const bool cpuAvailable = GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != FALSE;
+        const auto ticks = [](FILETIME value) {
+            return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+        };
+        const BridgeTelemetrySnapshot telemetry = ApoProcessorBridge::telemetry();
         const bool routingActive = !sourceId_.empty() && defaultRenderDeviceId() == sourceId_;
         std::string effectiveError = lastError_;
         if (effectiveError.empty() && relay_.running() && !routingActive) {
             effectiveError = "The configured virtual endpoint is not the Windows default playback device; system audio may bypass processing";
         }
 
+        const float processorLatencyMs = telemetry.sampleRate > 0
+            ? 1000.0f * static_cast<float>(telemetry.processorLatencyFrames) / static_cast<float>(telemetry.sampleRate)
+            : 0.0f;
+        const float bufferedLatencyMs = telemetry.sampleRate > 0
+            ? 1000.0f * static_cast<float>(stats.bufferedFrames) / static_cast<float>(telemetry.sampleRate)
+            : 0.0f;
+
         std::ostringstream out;
         out << "{\"type\":\"status\",\"ok\":true"
             << ",\"running\":" << (relay_.running() ? "true" : "false")
+            << ",\"enginePid\":" << GetCurrentProcessId()
             << ",\"routingActive\":" << (routingActive ? "true" : "false")
             << ",\"sourceId\":" << quoted(utf8FromWide(sourceId_))
+            << ",\"configuredSourceName\":" << quoted(utf8FromWide(configuredExternalSourceName()))
             << ",\"destinationId\":" << quoted(utf8FromWide(destinationId_))
             << ",\"preferredDestinationId\":" << quoted(utf8FromWide(preferredDestinationId_))
             << ",\"error\":" << quoted(effectiveError)
             << ",\"controls\":{"
             << "\"mode\":" << quoted(processingModeName(mode_)) << ','
             << "\"enabled\":" << (!control_.processor.bypass ? "true" : "false") << ','
+            << "\"content\":" << quoted(contentClassName(effectiveContentLocked())) << ','
+            << "\"lowLatency\":" << (effectiveLowLatencyLocked() ? "true" : "false") << ','
+            << "\"signatureStrength\":" << signatureStrength_ << ','
             << "\"pitchSemitones\":" << control_.processor.pitchSemitones << ','
             << "\"preampDb\":" << control_.processor.preampDb << ','
             << "\"bass\":" << control_.processor.bass << ','
@@ -488,6 +804,9 @@ private:
             << "\"surround\":" << control_.processor.surround << ','
             << "\"dynamics\":" << control_.processor.dynamics
             << "},\"signature\":{"
+            << "\"contentIntent\":" << quoted(autoContent_ ? "auto" : contentName(defaultContent_)) << ','
+            << "\"effectiveContent\":" << quoted(contentName(signatureInputs_.content)) << ','
+            << "\"interactive\":" << (effectiveLowLatencyLocked() ? "true" : "false") << ','
             << "\"knowledge\":" << quoted(knowledgeName(signatureInputs_.knowledge)) << ','
             << "\"lowFrequencyCapability\":" << signatureInputs_.lowFrequencyCapability << ','
             << "\"correctionDemand\":" << signatureInputs_.correctionDemand << ','
@@ -498,6 +817,21 @@ private:
             << "\"spatialProfileRevision\":" << control_.spatialProfileRevision << ','
             << "\"itdScale\":" << signaturePlan_.spatial.itdScale << ','
             << "\"contralateralGain\":" << signaturePlan_.spatial.contralateralGain
+            << "},\"calibration\":{"
+            << "\"enabled\":" << (calibrationEnabled_ ? "true" : "false") << ','
+            << "\"itdScale\":" << calibrationTuning_.itdScale << ','
+            << "\"ipsilateralGain\":" << calibrationTuning_.ipsilateralGain << ','
+            << "\"contralateralGain\":" << calibrationTuning_.contralateralGain << ','
+            << "\"wetTrimDb\":" << calibrationTuning_.wetTrimDb
+            << "},\"scene\":{"
+            << "\"automationEnabled\":" << (sceneAutomationEnabled_ ? "true" : "false") << ','
+            << "\"matched\":" << (activeScene_.matched ? "true" : "false") << ','
+            << "\"processName\":" << quoted(activeScene_.processKey) << ','
+            << "\"pid\":" << activeScene_.processId << ','
+            << "\"content\":" << quoted(contentClassName(activeScene_.content)) << ','
+            << "\"lowLatency\":" << (activeScene_.lowLatency ? "true" : "false") << ','
+            << "\"priority\":" << activeScene_.priority << ','
+            << "\"ruleCount\":" << sceneRules_.size()
             << "},\"stats\":{"
             << "\"underruns\":" << stats.underruns << ','
             << "\"overruns\":" << stats.overruns << ','
@@ -505,7 +839,25 @@ private:
             << "\"renderedFrames\":" << stats.renderedFrames << ','
             << "\"bufferedFrames\":" << stats.bufferedFrames << ','
             << "\"controlRevision\":" << stats.controlRevision << ','
-            << "\"clockCorrectionPpm\":" << stats.clockCorrectionPpm
+            << "\"clockCorrectionPpm\":" << stats.clockCorrectionPpm << ','
+            << "\"streamGeneration\":" << streamGeneration_ << ','
+            << "\"captureDiscontinuities\":" << stats.captureDiscontinuities << ','
+            << "\"processedFrames\":" << stats.processedFrames << ','
+            << "\"processingTime100ns\":" << stats.processingTime100ns << ','
+            << "\"maxProcessingTime100ns\":" << stats.maxProcessingTime100ns << ','
+            << "\"lastErrorHresult\":" << stats.lastErrorHresult << ','
+            << "\"workingSetBytes\":" << (memoryAvailable ? std::to_string(memory.WorkingSetSize) : "null") << ','
+            << "\"privateBytes\":" << (memoryAvailable ? std::to_string(memory.PrivateUsage) : "null") << ','
+            << "\"processCpu100ns\":" << (cpuAvailable ? std::to_string(ticks(kernel) + ticks(user)) : "null") << ','
+            << "\"sampleRate\":" << telemetry.sampleRate << ','
+            << "\"inputChannels\":" << telemetry.inputChannels << ','
+            << "\"processorLatencyFrames\":" << telemetry.processorLatencyFrames << ','
+            << "\"processorLatencyMs\":" << processorLatencyMs << ','
+            << "\"bufferedLatencyMs\":" << bufferedLatencyMs << ','
+            << "\"internalLatencyMs\":" << (processorLatencyMs + bufferedLatencyMs) << ','
+            << "\"limiterGainReductionDb\":" << telemetry.limiterGainReductionDb << ','
+            << "\"headroomStress\":" << telemetry.headroomStress << ','
+            << "\"masterWetMix\":" << telemetry.masterWetMix
             << "}}";
         return out.str();
     }
@@ -524,14 +876,27 @@ private:
     ApoControlState control_{};
     ProcessingMode mode_{ProcessingMode::Signature};
     SignatureInputs signatureInputs_{};
+    bool autoContent_{false};
+    SpatialProfileTuning listenerTuning_{};
     SignaturePlan signaturePlan_{};
     SignatureSpatialProfileBank spatialProfiles_{};
+    float signatureStrength_{1.0f};
     float lastSignatureEndpointVolume_{0.5f};
     std::uint32_t publishedSpatialSampleRate_{0};
+    ContentClass defaultContent_{ContentClass::General};
+    bool defaultLowLatency_{false};
+    bool sceneAutomationEnabled_{true};
+    std::vector<SceneRule> sceneRules_{};
+    SceneSelection activeScene_{};
+    bool calibrationEnabled_{false};
+    SpatialProfileTuning calibrationTuning_{};
+    std::uint64_t streamGeneration_{0};
     std::wstring sourceId_{};
     std::wstring destinationId_{};
     std::wstring preferredDestinationId_{};
     std::string lastError_{};
+    bool backgroundMode_{false};
+    bool restoringState_{false};
     std::atomic<bool> stopRequested_{false};
     std::thread watchdog_{};
 };
@@ -539,11 +904,27 @@ private:
 } // namespace
 } // namespace pulsefx::windows
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 
-    pulsefx::windows::PulseFxHost host;
+    using namespace pulsefx::windows;
+    for (int i=1;i<argc;++i) {
+        const std::wstring arg=argv[i];
+        constexpr wchar_t prefix[]=L"--external-source=";
+        if(arg.starts_with(prefix)) SetEnvironmentVariableW(L"PULSEFX_EXTERNAL_SOURCE",arg.substr(std::size(prefix)-1).c_str());
+    }
+    const std::wstring mode=argc>1?argv[1]:L"";
+    if(mode==L"--endpoint" || mode==L"--supervise" || mode==L"--daemon" || mode==L"--check-stopped") {
+        background::Security security;
+        if(!security.valid()) return 2;
+        if(mode==L"--endpoint") { std::cout << utf8FromWide(security.pipeName()) << std::endl; return 0; }
+        if(mode==L"--check-stopped") return background::engineStopped(security)?0:5;
+        if(mode==L"--supervise") return background::supervise(security);
+        PulseFxHost host; host.setBackgroundMode();
+        return background::serve(host,security);
+    }
+    PulseFxHost host;
     host.start();
     std::cout << host.handle(pulsefx::windows::parseHostCommand("status")) << std::endl;
 

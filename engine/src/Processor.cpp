@@ -126,15 +126,13 @@ void Processor::setParameters(const ProcessorParameters& parameters) noexcept {
     next.pitchSemitones = std::clamp(
         finiteOr(next.pitchSemitones, safePrevious(previous.pitchSemitones, 0.0f)), -5.0f, 5.0f);
 
-    // Match the reference product's documented effect compatibility while
-    // keeping transitions smoothed internally.
+    // Spatial renderers are mutually exclusive; dynamics (including Night
+    // Mode), fidelity, and pitch remain orthogonal to the spatial renderer.
     if (next.surround > 0.0f) {
         next.space = 0.0f;
         next.ambience = 0.0f;
-        next.nightMode = false;
     } else if (next.ambience > 0.0f) {
         next.space = 0.0f;
-        next.nightMode = false;
     }
 
     parameters_ = next;

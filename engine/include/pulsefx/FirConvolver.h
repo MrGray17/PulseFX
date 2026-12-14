@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace pulsefx {
 
@@ -14,11 +15,17 @@ public:
     static constexpr std::size_t kMaxTaps = 256;
 
     void setImpulse(const float* impulse, std::size_t taps) noexcept {
-        taps_ = std::clamp<std::size_t>(taps, 1, kMaxTaps);
+        const auto count = std::clamp<std::size_t>(taps, 1, kMaxTaps);
+        taps_ = 0;
         coefficients_.fill(0.0f);
-        for (std::size_t i = 0; i < taps_; ++i) {
+        for (std::size_t i = 0; i < count; ++i) {
             const float value = impulse ? impulse[i] : (i == 0 ? 1.0f : 0.0f);
-            coefficients_[i] = std::isfinite(value) ? value : 0.0f;
+            // Analytic HRIRs contain many exactly zero taps. Compact them once
+            // when loading the profile; preserve coefficient accumulation order.
+            if (std::isfinite(value) && value != 0.0f) {
+                coefficients_[taps_] = value;
+                offsets_[taps_++] = static_cast<std::uint8_t>(i);
+            }
         }
         reset();
     }
@@ -31,10 +38,9 @@ public:
     float process(float input) noexcept {
         history_[writeIndex_] = std::isfinite(input) ? input : 0.0f;
         float output = 0.0f;
-        std::size_t index = writeIndex_;
         for (std::size_t tap = 0; tap < taps_; ++tap) {
+            const auto index = (writeIndex_ + kMaxTaps - offsets_[tap]) & (kMaxTaps - 1);
             output += coefficients_[tap] * history_[index];
-            index = index == 0 ? kMaxTaps - 1 : index - 1;
         }
         writeIndex_ = (writeIndex_ + 1) % kMaxTaps;
         return std::isfinite(output) ? output : 0.0f;
@@ -42,6 +48,8 @@ public:
 
 private:
     std::array<float, kMaxTaps> coefficients_{};
+    static_assert(kMaxTaps == 256);
+    std::array<std::uint8_t, kMaxTaps> offsets_{};
     std::array<float, kMaxTaps> history_{};
     std::size_t taps_{1};
     std::size_t writeIndex_{0};

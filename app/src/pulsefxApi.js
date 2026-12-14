@@ -5,9 +5,12 @@ const processingMode = new ProcessingModeCoordinator();
 
 export const pulsefxApi = {
   available: Boolean(desktop),
+  async openSoundSettings() { return desktop?.openSoundSettings?.(); },
   async command(name, ...args) {
     if (!desktop) return { ok: false, type: 'offline', error: 'Native PulseFX host is available only in the desktop app.' };
     const result = await desktop.command(name, ...args);
+    if(result?.ok!==true) return result;
+    if (result.type === 'status' && result.controls?.mode && !processingMode.startupSync) processingMode.setMode(result.controls.mode);
     const startupMode = processingMode.observeCommand(name, args);
     if (startupMode) {
       const modeResult = await desktop.command('mode', startupMode);
@@ -19,6 +22,13 @@ export const pulsefxApi = {
     if (!desktop) return processingMode.restore({});
     const saved = await desktop.loadSettings();
     return processingMode.restore(saved ?? {});
+  },
+  // Raw read for isolated auxiliary UI surfaces. Unlike loadSettings(), this
+  // does not participate in the startup Signature/Manual migration transaction.
+  async peekSettings() {
+    if (!desktop) return {};
+    const saved = await desktop.loadSettings();
+    return saved && typeof saved === 'object' ? saved : {};
   },
   async saveSettings(settings) {
     if (!desktop) return false;
@@ -46,6 +56,17 @@ export const pulsefxApi = {
   async applyHeadphoneProfile(modelPath) {
     if (!desktop) throw new Error('Headphone profiles are available only in the desktop app.');
     return desktop.applyHeadphoneProfile(modelPath);
+  },
+  async stopEngine() {
+    if(typeof desktop?.stopEngine!=='function') throw new Error('Engine stop is unavailable.');
+    return desktop.stopEngine();
+  },
+  async getLoginState() {
+    return typeof desktop?.getLoginState==='function' ? desktop.getLoginState() : {available:false,enabled:false};
+  },
+  async setLoginState(enabled) {
+    if(typeof desktop?.setLoginState!=='function') throw new Error('Startup is unavailable.');
+    return desktop.setLoginState(enabled);
   },
   async openAudioFiles() {
     if (!desktop) return [];

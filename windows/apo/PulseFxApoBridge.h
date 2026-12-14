@@ -13,6 +13,7 @@ struct ApoControlState {
     std::array<float, Equalizer::kFrequencies.size()> eqDb{};
     HeadphoneProfile headphoneProfile{};
     bool headphoneCorrectionEnabled{false};
+    std::array<float, MultichannelBinaural::kMaxChannels> speakerGains{1,1,1,1,1,1,1,1};
 
     // Optional precomputed stereo HRTF. Calibration/fitting happens outside the
     // audio worker; the bridge only installs a new fixed-size profile when its
@@ -20,6 +21,15 @@ struct ApoControlState {
     // engine's current/default profile".
     HrtfProfile spatialProfile{};
     std::uint64_t spatialProfileRevision{0};
+};
+
+struct BridgeTelemetrySnapshot {
+    std::uint32_t sampleRate{0};
+    std::uint32_t inputChannels{0};
+    std::uint32_t processorLatencyFrames{0};
+    float limiterGainReductionDb{0.0f};
+    float headroomStress{0.0f};
+    float masterWetMix{0.0f};
 };
 
 // Portable seam between the Windows audio host and DSP engine. Stereo input is
@@ -40,12 +50,16 @@ public:
     std::size_t channels() const noexcept { return inputChannels_; }
     std::size_t latencyFrames() const noexcept { return processor_.latencySamples(); }
     Processor& processor() noexcept { return processor_; }
+    static BridgeTelemetrySnapshot telemetry() noexcept;
 
 private:
+    void publishTelemetry() noexcept;
+
     Processor processor_{};
     MultichannelBinaural multichannel_{};
     ApoControlState control_{};
     std::size_t inputChannels_{0};
+    float sampleRate_{0.0f};
     bool prepared_{false};
 };
 

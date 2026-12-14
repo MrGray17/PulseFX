@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { Sparkles, SlidersHorizontal } from 'lucide-react';
 import { pulsefxApi } from './pulsefxApi.js';
 import './signatureModeControl.css';
 
-function SignatureModeControl() {
+export function SignatureModeControl() {
   const [mode, setMode] = useState(() => pulsefxApi.getProcessingMode());
   const [changing, setChanging] = useState(false);
 
@@ -43,6 +42,3 @@ function SignatureModeControl() {
     </button>
   </div>;
 }
-
-const mount = document.getElementById('signature-mode-root');
-if (mount) createRoot(mount).render(<SignatureModeControl/>);

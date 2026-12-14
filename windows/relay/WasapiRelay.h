@@ -22,6 +22,11 @@ struct RelayStats {
     std::uint64_t bufferedFrames{0};
     std::uint64_t controlRevision{0};
     float clockCorrectionPpm{0.0f};
+    std::uint64_t captureDiscontinuities{0};
+    std::uint64_t processedFrames{0};
+    std::uint64_t processingTime100ns{0};
+    std::uint64_t maxProcessingTime100ns{0};
+    std::int64_t lastErrorHresult{0};
 };
 
 class WasapiRelay {

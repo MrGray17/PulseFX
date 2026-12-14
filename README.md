@@ -4,7 +4,7 @@ PulseFX is a Windows system-wide audio enhancement project built around a native
 
 The engineering goal is no longer to merely copy a competitor feature list. PulseFX is being built as an original enhancement engine that aims to combine the strongest parts of products such as Boom 3D and FxSound while improving adaptability, transparency, realtime safety, and testability. Boom's proprietary DSP source/assets and FxSound's AGPL implementation are not copied into PulseFX.
 
-> **Status:** code-complete pre-release candidate. The repository implementation now includes the adaptive Signature engine and has automated coverage across Windows/Linux native DSP, the Windows host, desktop/Playwright interactions, x64 + ARM64 virtual-driver builds, objective A/B tooling, and architecture-specific NSIS packaging. A public-quality release still requires trusted production driver signing, physical Windows lifecycle/hardware validation, and real volume-matched competitor/reference listening tests.
+> **Status:** integration candidate; feature gaps and physical validation remain. The repository implementation now includes the adaptive Signature engine and has automated coverage across Windows/Linux native DSP, the Windows host, desktop/Playwright interactions, x64 + ARM64 virtual-driver builds, objective A/B tooling, and architecture-specific NSIS packaging. A public-quality release still requires trusted production driver signing, physical Windows lifecycle/hardware validation, and real volume-matched competitor/reference listening tests.
 
 ## The default experience
 
@@ -247,3 +247,21 @@ The black-box tools live under `tools/`; acceptance criteria and reference strat
 ## Release rule
 
 Automated CI is necessary but not sufficient for a system-wide audio product. PulseFX becomes a validated release only after the **exact release-candidate commit** passes the complete CI/package matrix **and** the trusted signing, physical Windows, and controlled listening/reference gates above are completed.
+
+## Daily-use release candidate
+
+- Named sound profiles preserve mode, EQ, effects, pitch, speaker levels, headphone model and Signature preferences. They intentionally exclude system routing and master on/off.
+- 10-band view edits groups of the existing 31-band equalizer; it is not a measured Boom 10-band transfer function.
+- Virtual speaker controls attenuate the wet 5.1/7.1 render only. Stereo and dry downmix stay independent. Channel layout and external endpoint capabilities need physical validation.
+- Signature listening scenes are manually selectable; opt-in Auto conservatively infers a **global** scene from active known application classes, falling back for unknown or mixed sources. Individual per-app DSP cannot be applied to the already-mixed WASAPI stream.
+- Interactive Signature bypasses pitch shifting and reduces optional enhancement. It is not a measured end-to-end low-latency guarantee.
+- Spatial timing and cross-ear gain let a listener tune the existing stereo HRTF; these are preference controls, not personalized HRTF measurements. Save a named profile for each headphone if desired.
+- Windows login startup is opt-in for packaged builds; the controller launches in the tray and preserves an explicitly configured external endpoint.
+
+All of these changes are software candidates until their exact combined commit passes CI and actual Windows/listening validation. Boom sound equivalence and superiority remain unmeasured.
+
+For a practical, blind preference comparison after capturing the same song through both products, see [Listening test procedure](docs/LISTENING_TEST.md). The analyzer and the listening-pair generator are included in CI; no software-generated score replaces a real listener.
+
+## Independent background audio engine
+
+Closing the desktop interface now exits Electron without stopping the native audio engine. The packaged Windows controller starts a lightweight, per-user native supervisor on demand and connects to its worker over a local named pipe. An opt-in login setting launches the supervisor directly instead of Electron. The worker persists acknowledged controls (including headphone filter coefficients) in the user's LocalAppData and reloads them after a worker crash or a new session. See [Background engine lifecycle](docs/BACKGROUND_ENGINE.md) for behavior and validation.

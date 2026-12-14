@@ -261,7 +261,7 @@ void testReferenceEffectCompatibility() {
     require(surroundState.surround > 0.79f, "surround was unexpectedly disabled");
     require(surroundState.space == 0.0f, "spatial remained enabled with surround");
     require(surroundState.ambience == 0.0f, "ambience remained enabled with surround");
-    require(!surroundState.nightMode, "night mode remained enabled with surround");
+    require(surroundState.nightMode, "night mode should remain compatible with surround");
     require(surroundState.fidelity > 0.49f, "fidelity should remain compatible with surround");
 
     params = {};
@@ -272,7 +272,80 @@ void testReferenceEffectCompatibility() {
     const auto ambienceState = processor.parameters();
     require(ambienceState.ambience > 0.79f, "ambience was unexpectedly disabled");
     require(ambienceState.space == 0.0f, "spatial remained enabled with ambience");
-    require(!ambienceState.nightMode, "night mode remained enabled with ambience");
+    require(ambienceState.nightMode, "night mode should remain compatible with ambience");
+}
+
+void testNightModeIntensity() {
+    const auto settledEnergy = [](float intensity, float amplitude) {
+        pulsefx::Dynamics dynamics;
+        dynamics.prepare(kSampleRate);
+        dynamics.setNightMode(true);
+        dynamics.setAmount(intensity);
+        double energy = 0.0;
+        for (int i = 0; i < 96000; ++i) {
+            float left = amplitude;
+            float right = amplitude;
+            dynamics.processStereo(left, right);
+            require(std::isfinite(left) && std::isfinite(right), "night mode non-finite");
+            require(std::abs(left - right) < 1.0e-6f, "night mode unbalanced stereo");
+            if (i >= 90000) energy += static_cast<double>(left) * left;
+        }
+        return energy;
+    };
+    const double loudDry = settledEnergy(0.0f, 0.8f);
+    const double loudMedium = settledEnergy(0.5f, 0.8f);
+    const double loudFull = settledEnergy(1.0f, 0.8f);
+    require(loudDry > loudMedium && loudMedium > loudFull, "night intensity must reduce loud passages progressively");
+    const double quietDry = settledEnergy(0.0f, 0.01f);
+    const double quietMedium = settledEnergy(0.5f, 0.01f);
+    const double quietFull = settledEnergy(1.0f, 0.01f);
+    require(quietDry < quietMedium && quietMedium < quietFull, "night intensity must lift quiet passages progressively");
+    require(std::abs(loudDry / (6000.0 * 0.8 * 0.8) - 1.0) < 1.0e-5, "zero night intensity should be transparent");
+}
+
+void testCompactFirMatchesDenseReference() {
+    for (bool sparse : {false, true}) {
+        pulsefx::FirConvolver fir;
+        std::array<float, 256> impulse{}, history{};
+        for (std::size_t i = 0; i < impulse.size(); ++i)
+            impulse[i] = sparse && i % 17 ? 0.0f : 0.01f * std::sin(static_cast<float>(i + 1));
+        fir.setImpulse(impulse.data(), impulse.size());
+        std::size_t write = 0;
+        for (int frame = 0; frame < 4096; ++frame) {
+            const float input = std::sin(static_cast<float>(frame) * 0.271f);
+            history[write] = input;
+            float expected = 0;
+            for (std::size_t tap = 0; tap < impulse.size(); ++tap)
+                expected += impulse[tap] * history[(write + 256 - tap) % 256];
+            require(std::abs(fir.process(input) - expected) < 1.0e-7f, "compact FIR changed the convolution");
+            write = (write + 1) % 256;
+        }
+    }
+}
+
+void testNightModeReleaseIsContinuous() {
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        pulsefx::Dynamics dynamics;
+        dynamics.prepare(rate);
+        dynamics.setNightMode(true);
+        dynamics.setAmount(1.0f);
+        float previous = 0.0f;
+        for (int i = 0; i < static_cast<int>(rate * 2); ++i) {
+            float l = 0.8f, r = l;
+            dynamics.processStereo(l, r);
+            previous = l;
+        }
+        dynamics.setAmount(0.0f);
+        float largestStep = 0.0f;
+        for (int i = 0; i < static_cast<int>(rate * 5); ++i) {
+            float l = 0.8f, r = l;
+            dynamics.processStereo(l, r);
+            largestStep = std::max(largestStep, std::abs(l - previous));
+            previous = l;
+        }
+        require(largestStep < 0.0002f, "Night Mode zero-strength release clicked");
+        require(std::abs(previous - 0.8f) < 0.001f, "Night Mode did not release to unity");
+    }
 }
 
 void testHeadphoneCorrectionProfileIsStable() {
@@ -372,6 +445,9 @@ int main() {
     testAmbienceCreatesCrossChannelEarlyReflections();
     testFidelityLiftsQuietHighFrequencyDetail();
     testReferenceEffectCompatibility();
+    testNightModeIntensity();
+    testNightModeReleaseIsContinuous();
+    testCompactFirMatchesDenseReference();
     testHeadphoneCorrectionProfileIsStable();
     testTruePeakDetectorCatchesInterSamplePeak();
     testLimiterContainsInterSamplePeak();

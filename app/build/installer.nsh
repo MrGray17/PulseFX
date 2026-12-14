@@ -77,6 +77,16 @@
 !macroend
 
 !macro customUnInstall
+  ; Refuse to remove binaries while the current user's independent engine is active.
+  IfFileExists "$INSTDIR\resources\native\pulsefx_audio_host.exe" 0 pulsefx_engine_check_done
+  nsExec::ExecToStack '"$INSTDIR\resources\native\pulsefx_audio_host.exe" --check-stopped'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP|MB_OK "PulseFX audio engine may still be running. Select your physical playback device in Windows, use Stop engine and close in PulseFX, disable startup, and run uninstall again."
+    Abort
+  ${EndIf}
+  pulsefx_engine_check_done:
   ; Per-machine uninstall is elevated by electron-builder's multi-user flow.
   ; Remove the root-enumerated PulseFX devnode before installed resources vanish.
   IfFileExists "$INSTDIR\resources\native\pulsefx_device_setup.exe" pulsefx_uninstall_helper_present pulsefx_uninstall_done
