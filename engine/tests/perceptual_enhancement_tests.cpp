@@ -1,10 +1,12 @@
 #include "pulsefx/ClarityEnhancer.h"
 #include "pulsefx/SpatialSurround.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <iostream>
 #include <vector>
 
 namespace {
@@ -319,7 +321,41 @@ void testSpatialRejectsNonFiniteInput() {
 
 } // namespace
 
+void testSpatialDoesNotModulateStereoCarriers() {
+    // Two independent coherent carriers exercise the stereo image guard. A
+    // steady HRTF/reflection network may change their gain/phase, but must not
+    // create extra tones/noise by following individual waveform zero crossings.
+    // This is an in-memory render and never opens an audio endpoint.
+    constexpr double pi = 3.14159265358979323846;
+    for (int rate : {44100, 48000, 96000}) {
+        pulsefx::SpatialSurround surround;
+        surround.prepare(static_cast<float>(rate));
+        surround.setAmount(0.5f);
+        surround.reset();
+        double energy = 0.0;
+        std::array<double, 4> projection{};
+        for (int frame = 0; frame < rate * 2; ++frame) {
+            const double phase = 2.0 * pi * frame / rate;
+            float left = static_cast<float>(0.1 * std::sin(997.0 * phase));
+            float right = static_cast<float>(0.08 * std::sin(1499.0 * phase));
+            surround.processStereo(left, right);
+            if (frame < rate) continue;
+            energy += static_cast<double>(left) * left;
+            projection[0] += left * std::sin(997.0 * phase);
+            projection[1] += left * std::cos(997.0 * phase);
+            projection[2] += left * std::sin(1499.0 * phase);
+            projection[3] += left * std::cos(1499.0 * phase);
+        }
+        double carrierEnergy = 0.0;
+        for (double value : projection) carrierEnergy += value * value * 2.0 / rate;
+        const double residualRatio = std::sqrt(std::max(0.0, energy - carrierEnergy) / energy);
+        std::cout << "Stereo carrier residual " << rate << " Hz: " << residualRatio << std::endl;
+        assert(residualRatio < 0.001); // extra energy below -60 dB relative RMS
+    }
+}
+
 int main() {
+    testSpatialDoesNotModulateStereoCarriers();
     testClarityZeroAmountIsTransparent();
     testClarityFavorsMaskedDetailOverAlreadyDominantPresence();
     testClarityProtectsTransientsAndCenter();

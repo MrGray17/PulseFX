@@ -81,6 +81,9 @@ private:
     float wetLowRight_{0.0f};
     float reflectionDampedLeft_{0.0f};
     float reflectionDampedRight_{0.0f};
+    float imageMidEnvelope_{0.0f};
+    float imageSideEnvelope_{0.0f};
+    float imageEnvelopeCoeff_{0.0f};
 
     float lowAnchorCoeff_{0.0f};
     float reflectionDampingCoeff_{0.0f};

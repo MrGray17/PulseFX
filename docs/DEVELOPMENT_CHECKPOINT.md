@@ -177,3 +177,33 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
   guarded stop: physical Windows playback defaults before stopping the native
   engine. Preserve that guard and the user's volume; do not kill the active
   worker to bypass it. Runtime meters and audible behavior remain unverified.
+
+## Installed 0.2.1 and reported surround distortion
+
+- User selected physical AB13X defaults. Verified all three Windows roles were
+  physical, closed only Electron processes, requested guarded native quit, and
+  confirmed `--check-stopped`. Per-user 0.2.1 installation exited 0. Installed
+  native SHA256 matches the packaged/source binary; application reopened.
+- User restored regular CABLE Input as media playback default. Native worker
+  1748 reported routing active, AB13X sink, physical volume scalar 0.1. Real music
+  produced nonzero input, output and aligned processing-difference RMS readings.
+- A 20.763-second observational window had no *new* underruns, overruns or capture
+  discontinuities. Queue range 27.90–40.46 ms, DSP declared latency 5 ms, working
+  set 15,978,496 bytes, private bytes 4,329,472. Process CPU was 11.06% of one core
+  over that window. The user changed Signature/Manual controls during sampling;
+  this is neither a stable comparative benchmark nor end-to-end latency proof.
+  One initial underrun and one capture discontinuity remain in lifetime totals.
+- User reported static with Manual 3D Surround at 50%. Immediately bypassed the
+  master; the user confirmed the static stopped. Keep processing Off. No tones
+  or recording were used. The user's weak/no parameter response remains open.
+- Offline investigation reproduced surround intermodulation: instantaneous
+  mid/side image ratios modulated the wet mix at audio frequencies. Replaced
+  them with 35 ms level envelopes. At 44.1 kHz, a coherent independent stereo
+  carrier test's left-output residual RMS ratio fell from 0.0194924 to 0.000134446.
+  Corrected residuals at 48/96 kHz are 0.000135304/0.000138448. This is an offline
+  distortion regression, not validation that the user's static is fixed.
+- 13 native suites and 21 UI tests pass after the surround correction. Version
+  0.2.2 adds an explicit bypass notice and labels saved Manual controls while
+  Signature is selected. New installer preparation and physical listening remain
+  pending. Do not re-enable surround or master processing without communicating
+  with the user after installing the corrected engine.
