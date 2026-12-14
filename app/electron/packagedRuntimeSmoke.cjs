@@ -34,7 +34,13 @@ const host=path.join(unpacked,'resources/native/pulsefx_audio_host.exe');
     fs.writeFileSync(path.join(run,'results.json'),JSON.stringify(result,null,2));
     console.log(JSON.stringify({run,...result},null,2));
   }finally{
-    if(desktop)await desktop.close().catch(()=>{});
+    if(desktop)await Promise.race([desktop.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,5000))]);
     const reply=await request(endpoint,'quit');if(reply.ok!==true)throw new Error(reply.error);
+    let stopped=false;
+    for(let i=0;i<100;i++) {
+      try{await execute(host,['--check-stopped'],{windowsHide:true,env});stopped=true;break;}
+      catch{await new Promise(r=>setTimeout(r,100));}
+    }
+    if(!stopped)throw new Error('Packaged engine did not stop after the safe shutdown acknowledgement');
   }
-})().catch(error=>{console.error(error);process.exitCode=1;});
+})().then(()=>process.exit(0)).catch(error=>{console.error(error);process.exit(1);});
