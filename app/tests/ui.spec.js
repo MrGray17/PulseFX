@@ -274,7 +274,7 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
   await page.getByRole('button', { name: 'Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) > 0);
 
-  await page.getByRole('button', { name: 'Spatial' }).click();
+  await page.getByRole('button', { name: 'Spatial', exact: true }).click();
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) > 0);
 
   await page.getByRole('button', { name: 'Equalizer' }).click();
@@ -412,5 +412,36 @@ test('startup is explicitly opt-in',async ({page})=>{
   expect((await getCalls(page,'setLoginState')).at(-1)?.enabled).toBe(true);
   await page.getByRole('button',{name:'Disable startup'}).click();
   await expect(page.getByRole('button',{name:'Enable startup'})).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+
+test('tray sound actions cannot race a profile headphone transaction', async ({page}) => {
+  const errors = []; await openReadyApp(page, errors);
+  await page.getByRole('button', {name:'Headphones',exact:true}).click();
+  await page.getByLabel('Search headphone models').focus();
+  await page.getByRole('option', {name:'Acme Studio One'}).click();
+  await page.getByRole('button', {name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Studio');
+  await page.getByRole('button', {name:'Save profile'}).click();
+  await page.evaluate(() => {
+    const original = window.pulsefx.applyHeadphoneProfile;
+    window.pulsefx.applyHeadphoneProfile = path => new Promise(resolve => {
+      window.__finishProfile = async () => resolve(await original(path));
+    });
+  });
+  await page.getByRole('button', {name:'Load Studio'}).click();
+  await expect.poll(() => page.evaluate(() => typeof window.__finishProfile)).toBe('function');
+  const before = (await getCalls(page, 'command')).filter(c=>c.name==='eq').length;
+  await page.evaluate(() => {
+    window.__emitQuickAction({action:'preset',preset:'Deep'});
+    window.__emitQuickAction({action:'effect',id:'surround',enabled:true});
+  });
+  expect((await getCalls(page, 'command')).filter(c=>c.name==='eq').length).toBe(before);
+  await page.evaluate(() => window.__finishProfile());
+  await expect(page.getByText('Loaded Studio')).toBeVisible();
+  await page.evaluate(() => window.__emitQuickAction({action:'preset',preset:'Deep'}));
+  await expect(page.getByRole('heading',{name:'Equalizer',exact:true})).toBeVisible();
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===0 && Number(args[1])===5);
   expect(errors).toEqual([]);
 });

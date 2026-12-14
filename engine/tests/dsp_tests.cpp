@@ -303,6 +303,31 @@ void testNightModeIntensity() {
     require(std::abs(loudDry / (6000.0 * 0.8 * 0.8) - 1.0) < 1.0e-5, "zero night intensity should be transparent");
 }
 
+void testNightModeReleaseIsContinuous() {
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        pulsefx::Dynamics dynamics;
+        dynamics.prepare(rate);
+        dynamics.setNightMode(true);
+        dynamics.setAmount(1.0f);
+        float previous = 0.0f;
+        for (int i = 0; i < static_cast<int>(rate * 2); ++i) {
+            float l = 0.8f, r = l;
+            dynamics.processStereo(l, r);
+            previous = l;
+        }
+        dynamics.setAmount(0.0f);
+        float largestStep = 0.0f;
+        for (int i = 0; i < static_cast<int>(rate * 5); ++i) {
+            float l = 0.8f, r = l;
+            dynamics.processStereo(l, r);
+            largestStep = std::max(largestStep, std::abs(l - previous));
+            previous = l;
+        }
+        require(largestStep < 0.0002f, "Night Mode zero-strength release clicked");
+        require(std::abs(previous - 0.8f) < 0.001f, "Night Mode did not release to unity");
+    }
+}
+
 void testHeadphoneCorrectionProfileIsStable() {
     pulsefx::Processor processor;
     processor.prepare(44100.0f);
@@ -401,6 +426,7 @@ int main() {
     testFidelityLiftsQuietHighFrequencyDetail();
     testReferenceEffectCompatibility();
     testNightModeIntensity();
+    testNightModeReleaseIsContinuous();
     testHeadphoneCorrectionProfileIsStable();
     testTruePeakDetectorCatchesInterSamplePeak();
     testLimiterContainsInterSamplePeak();

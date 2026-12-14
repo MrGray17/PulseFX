@@ -11,7 +11,7 @@ async function installAdaptiveMock(page) {
         if (name === 'status') {
           return {
             type: 'status', ok: true, running: true, routingActive: true, error: '',
-            controls: { mode: 'signature', content: 'music', lowLatency: false, signatureStrength: 1 },
+            controls: { mode: 'signature', enabled: true, surround: 0.4, content: 'music', lowLatency: false, signatureStrength: 1 },
             scene: { automationEnabled: true, matched: true, processName: 'spotify.exe', pid: 42, content: 'music', lowLatency: false, priority: 60, ruleCount: 1 },
             stats: {
               underruns: 0, overruns: 0, capturedFrames: 48000, renderedFrames: 48000,
@@ -73,8 +73,8 @@ test('Adaptive Tools maps real audio apps to native scenes and policy controls',
     call.name === 'scene_set' && call.args[0] === 'game.exe' && call.args[1] === 'game' && call.args[2] === true
   )).toBe(true);
 
-  await page.getByLabel('Low latency policy').check();
-  await expect.poll(async () => (await calls(page)).some((call) => call.name === 'low_latency' && call.args[0] === true)).toBe(true);
+  await page.getByLabel('Low latency for Game').uncheck();
+  await expect.poll(async () => (await calls(page)).some((call) => call.name === 'scene_set' && call.args[0] === 'game.exe' && call.args[2] === false)).toBe(true);
 
   await page.getByLabel('Signature strength').evaluate((element) => {
     const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');

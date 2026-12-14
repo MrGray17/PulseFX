@@ -117,6 +117,11 @@ endif()
 if(PULSEFX_BUILD_TESTS)
   enable_testing()
 
+  if(PULSEFX_BUILD_APO_BRIDGE)
+    add_executable(pulsefx_dsp_benchmark tools/dsp_benchmark.cpp)
+    target_link_libraries(pulsefx_dsp_benchmark PRIVATE pulsefx_apo_bridge)
+  endif()
+
   add_executable(pulsefx_audio_routing_tests windows/host/audio_routing_tests.cpp)
   add_test(NAME pulsefx_audio_routing_tests COMMAND pulsefx_audio_routing_tests)
 
@@ -212,4 +217,17 @@ if(PULSEFX_BUILD_TESTS)
     target_link_libraries(pulsefx_wasapi_relay_tests PRIVATE pulsefx_wasapi_relay)
     add_test(NAME pulsefx_wasapi_relay_tests COMMAND pulsefx_wasapi_relay_tests)
   endif()
+
+  # Several regression suites use assert(). Release builds must execute these
+  # checks as well; NDEBUG would otherwise turn them into empty green tests.
+  get_property(pulsefx_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(pulsefx_target IN LISTS pulsefx_targets)
+    if(pulsefx_target MATCHES "_tests$")
+      if(MSVC)
+        target_compile_options(${pulsefx_target} PRIVATE /UNDEBUG)
+      else()
+        target_compile_options(${pulsefx_target} PRIVATE -UNDEBUG)
+      endif()
+    endif()
+  endforeach()
 endif()

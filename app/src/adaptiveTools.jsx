@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { Activity, Gauge, RadioTower, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { pulsefxApi } from './pulsefxApi.js';
 import './adaptiveTools.css';
@@ -134,15 +133,16 @@ async function playSpatialProbe() {
   }
 }
 
-function AdaptiveTools() {
+export function AdaptiveTools({ selectedHeadphone }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('scenes');
   const [state, setState] = useState(loadState);
   const [apps, setApps] = useState([]);
   const [status, setStatus] = useState(null);
-  const [headphone, setHeadphone] = useState({ key: 'default-output', name: 'Default / unknown headphones' });
+  const headphone = headphoneIdentity({headphoneModelPath:selectedHeadphone?.path,headphoneModelName:selectedHeadphone?.name});
   const [calibrationDraft, setCalibrationDraft] = useState(DEFAULT_CALIBRATION);
   const [probeBusy, setProbeBusy] = useState(false);
+  const [calibrationError, setCalibrationError] = useState('');
   const [abx, setAbx] = useState({ total: 0, correct: 0, hidden: 'personalized', played: false });
   const stateRef = useRef(state);
   const headphoneRef = useRef(headphone);
@@ -155,18 +155,15 @@ function AdaptiveTools() {
   );
 
   const persist = (updater) => {
-    setState((current) => {
-      const next = typeof updater === 'function' ? updater(current) : updater;
-      saveState(next);
-      return next;
-    });
+    const next = typeof updater === 'function' ? updater(stateRef.current) : updater;
+    stateRef.current = next;
+    saveState(next);
+    setState(next);
   };
 
   const replayPolicy = async () => {
     const current = stateRef.current;
     await command('scene_enable', current.sceneAutomation);
-    await command('content', current.defaultContent);
-    await command('low_latency', current.lowLatency);
     await command('signature_strength', current.signatureStrength);
     await command('scene_clear');
     for (const rule of current.rules) {
@@ -177,20 +174,8 @@ function AdaptiveTools() {
   };
 
   useEffect(() => {
-    let cancelled = false;
-    const refreshHeadphone = async () => {
-      const settings = await pulsefxApi.peekSettings();
-      if (cancelled) return;
-      const next = headphoneIdentity(settings);
-      setHeadphone((current) => current.key === next.key && current.name === next.name ? current : next);
-    };
-    refreshHeadphone();
-    const timer = setInterval(refreshHeadphone, 2500);
-    const removeHost = pulsefxApi.onHostState((message) => {
-      if (message?.running === true) replayPolicy();
-    });
+    // The desktop journal restores advanced policy after host crashes.
     replayPolicy();
-    return () => { cancelled = true; clearInterval(timer); removeHost(); };
   }, []);
 
   useEffect(() => {
@@ -251,31 +236,46 @@ function AdaptiveTools() {
 
   const saveCalibration = async () => {
     const nextCalibration = { ...safeCalibration(calibrationDraft), enabled: true };
+    const reply = await applyCalibration(nextCalibration);
+    if (reply?.ok !== true) { setCalibrationError('Calibration could not be applied. Your saved calibration is unchanged.'); return; }
+    setCalibrationError('');
     persist((current) => ({ ...current, calibrations: { ...current.calibrations, [headphone.key]: nextCalibration } }));
     setCalibrationDraft(nextCalibration);
-    await applyCalibration(nextCalibration);
   };
 
   const disableCalibration = async () => {
     const nextCalibration = { ...safeCalibration(calibrationDraft), enabled: false };
+    const reply = await applyCalibration(nextCalibration);
+    if (reply?.ok !== true) { setCalibrationError('Default calibration could not be applied.'); return; }
+    setCalibrationError('');
     persist((current) => ({ ...current, calibrations: { ...current.calibrations, [headphone.key]: nextCalibration } }));
     setCalibrationDraft(nextCalibration);
-    await applyCalibration(nextCalibration);
   };
 
   const playVariant = async (variant) => {
     if (probeBusy) return false;
     setProbeBusy(true);
+    setCalibrationError('');
     const personalized = { ...safeCalibration(calibrationDraft), enabled: true };
     const audition = variant === 'personalized' ? personalized : { ...personalized, enabled: false };
     try {
-      await applyCalibration(audition);
+      const status = await command('status');
+      if (!status?.running || !status?.routingActive || status.controls?.enabled === false || !(status.controls?.surround > 0)) {
+        setCalibrationError('Enable processing and 3D Surround, then route Windows audio through PulseFX before auditioning.');
+        return false;
+      }
+      const reply = await applyCalibration(audition);
+      if (reply?.ok !== true) { setCalibrationError('The audition settings could not be applied.'); return false; }
       return await playSpatialProbe();
+    } catch (error) {
+      setCalibrationError(error.message || 'The spatial probe could not play.');
+      return false;
     } finally {
       const current = stateRef.current;
       const currentHeadphone = headphoneRef.current;
       const restore = safeCalibration(current.calibrations[currentHeadphone.key] ?? DEFAULT_CALIBRATION);
-      await applyCalibration(restore);
+      const restored = await applyCalibration(restore);
+      if (restored?.ok !== true) setCalibrationError('Calibration recovery failed. Reload your saved calibration before continuing.');
       setProbeBusy(false);
     }
   };
@@ -318,8 +318,8 @@ function AdaptiveTools() {
         {tab === 'scenes' && <div className="adaptive-body">
           <div className="adaptive-grid two">
             <label className="adaptive-field"><span>Scene automation</span><input aria-label="Scene automation" type="checkbox" checked={state.sceneAutomation} onChange={(event) => updateGlobal('sceneAutomation', event.target.checked, 'scene_enable')}/></label>
-            <label className="adaptive-field"><span>Default content</span><select aria-label="Default content" value={state.defaultContent} onChange={(event) => updateGlobal('defaultContent', event.target.value, 'content')}>{CONTENTS.map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label className="adaptive-field"><span>Interactive policy</span><input aria-label="Low latency policy" type="checkbox" checked={state.lowLatency} onChange={(event) => updateGlobal('lowLatency', event.target.checked, 'low_latency')}/><small>De-rates nonessential processing; Diagnostics shows real latency.</small></label>
+<p className="adaptive-note">Choose the listening scene and interactive processing in Enhance. Rules below can override them when matching apps are active.</p>
+
             <label className="adaptive-field wide"><span>Signature strength <strong>{Math.round(state.signatureStrength * 100)}%</strong></span><input aria-label="Signature strength" type="range" min="0.5" max="1.25" step="0.05" value={state.signatureStrength} onChange={(event) => updateGlobal('signatureStrength', Number(event.target.value), 'signature_strength')}/></label>
           </div>
           <div className="scene-summary"><span className={scene.matched ? 'dot live' : 'dot'}/><strong>{scene.matched ? scene.processName : 'No scene matched'}</strong><small>{scene.matched ? `${scene.content}${scene.lowLatency ? ' · interactive' : ''}` : 'Default Signature policy is active.'}</small></div>
@@ -335,7 +335,8 @@ function AdaptiveTools() {
         </div>}
 
         {tab === 'calibration' && <div className="adaptive-body">
-          <div className="calibration-hero"><Sparkles size={20}/><div><strong>{headphone.name}</strong><span>{headphone.key === 'default-output' ? 'Generic output calibration' : 'Calibration is stored for this exact headphone profile.'}</span></div><span className={calibration.enabled ? 'cal-badge on' : 'cal-badge'}>{calibration.enabled ? 'Personalized' : 'Default'}</span></div>
+          {calibrationError && <p role="alert">{calibrationError}</p>}
+          <div className="calibration-hero"><Sparkles size={20}/><div><strong>{headphone.name}</strong><span>{headphone.key === 'default-output' ? 'Generic output calibration' : 'Calibration is stored for this exact headphone profile.'}</span></div><span className={calibration.enabled ? 'cal-badge on' : 'cal-badge'}>{calibration.enabled ? 'Listener tuned' : 'Default'}</span></div>
           <p className="adaptive-note">Tune for a stable center and the strongest believable outside-the-head image. This is listener calibration, not a claim of laboratory ear geometry measurement.</p>
           <div className="calibration-sliders">
             {[
@@ -364,6 +365,3 @@ function AdaptiveTools() {
     </div>}
   </>;
 }
-
-const root = document.getElementById('adaptive-tools-root');
-if (root) createRoot(root).render(<AdaptiveTools/>);

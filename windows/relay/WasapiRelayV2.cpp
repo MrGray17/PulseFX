@@ -184,6 +184,11 @@ struct WasapiRelay::Impl {
     std::atomic<std::uint64_t> renderedFrames{0};
     std::atomic<std::uint64_t> bufferedFrames{0};
     std::atomic<float> clockCorrectionPpm{0.0f};
+    std::atomic<std::uint64_t> captureDiscontinuities{0};
+    std::atomic<std::uint64_t> processedFrames{0};
+    std::atomic<std::uint64_t> processingTime100ns{0};
+    std::atomic<std::uint64_t> maxProcessingTime100ns{0};
+    std::atomic<std::int64_t> lastErrorHresult{0};
 
     std::mutex controlMutex;
     ApoControlState pendingControl{};
@@ -221,10 +226,9 @@ struct WasapiRelay::Impl {
         stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!stopEvent) return false;
 
-        underruns.store(0, std::memory_order_relaxed);
-        overruns.store(0, std::memory_order_relaxed);
-        capturedFrames.store(0, std::memory_order_relaxed);
-        renderedFrames.store(0, std::memory_order_relaxed);
+        // Lifetime counters survive device/recovery restarts so a failed stream
+        // cannot erase its dropout evidence. Queue/control state is per stream.
+        lastErrorHresult.store(0, std::memory_order_relaxed);
         bufferedFrames.store(0, std::memory_order_relaxed);
         clockCorrectionPpm.store(0.0f, std::memory_order_relaxed);
         appliedControlRevision.store(0, std::memory_order_relaxed);
@@ -357,6 +361,7 @@ struct WasapiRelay::Impl {
         }
 
         if (FAILED(hr)) {
+            lastErrorHresult.store(hr, std::memory_order_relaxed);
             signalReady(false);
             if (mmcssHandle) AvRevertMmThreadCharacteristics(mmcssHandle);
             CoUninitialize();
@@ -382,6 +387,7 @@ struct WasapiRelay::Impl {
         hr = destinationClient->Start();
         if (SUCCEEDED(hr)) hr = sourceClient->Start();
         if (FAILED(hr)) {
+            lastErrorHresult.store(hr, std::memory_order_relaxed);
             destinationClient->Stop();
             signalReady(false);
             if (mmcssHandle) AvRevertMmThreadCharacteristics(mmcssHandle);
@@ -422,26 +428,39 @@ struct WasapiRelay::Impl {
         signalReady(true);
 
         HANDLE waits[3]{stopEvent, captureEvent.get(), renderEvent.get()};
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
         bool keepRunning = true;
+        const auto failStream = [&](HRESULT error) {
+            lastErrorHresult.store(error, std::memory_order_relaxed);
+            SetEvent(stopEvent);
+            running.store(false, std::memory_order_release);
+            keepRunning = false;
+        };
         while (keepRunning) {
-            const DWORD waitResult = WaitForMultipleObjects(3, waits, FALSE, INFINITE);
+            const DWORD waitResult = WaitForMultipleObjects(3, waits, FALSE, 2000);
             if (waitResult == WAIT_OBJECT_0) {
                 keepRunning = false;
                 continue;
             }
             if (waitResult == WAIT_FAILED || waitResult > WAIT_OBJECT_0 + 2) {
-                SetEvent(stopEvent);
-                keepRunning = false;
+                failStream(HRESULT_FROM_WIN32(waitResult == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError()));
                 continue;
             }
 
             if (waitResult == WAIT_OBJECT_0 + 1) {
                 UINT32 packetFrames = 0;
-                while (SUCCEEDED(captureClient->GetNextPacketSize(&packetFrames)) && packetFrames > 0) {
+                while (keepRunning) {
+                    hr = captureClient->GetNextPacketSize(&packetFrames);
+                    if (FAILED(hr)) { failStream(hr); break; }
+                    if (packetFrames == 0) break;
                     BYTE* rawData = nullptr;
                     DWORD flags = 0;
                     UINT32 frames = 0;
-                    if (FAILED(captureClient->GetBuffer(&rawData, &frames, &flags, nullptr, nullptr))) break;
+                    hr = captureClient->GetBuffer(&rawData, &frames, &flags, nullptr, nullptr);
+                    if (FAILED(hr)) { failStream(hr); break; }
+                    if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0)
+                        captureDiscontinuities.fetch_add(1, std::memory_order_relaxed);
                     const std::size_t inputSamples = static_cast<std::size_t>(frames) * sourceInfo.channels;
                     if (inputSamples > captureScratch.size() ||
                         static_cast<std::size_t>(frames) * 2 > stereoScratch.size()) {
@@ -455,10 +474,21 @@ struct WasapiRelay::Impl {
                         decodeInterleavedSamples(
                             rawData, frames, sourceInfo.channels, sourceInfo.encoding, captureScratch.data());
                     }
-                    captureClient->ReleaseBuffer(frames);
+                    hr = captureClient->ReleaseBuffer(frames);
+                    if (FAILED(hr)) { failStream(hr); break; }
 
+                    LARGE_INTEGER processingStart{}, processingEnd{};
+                    QueryPerformanceCounter(&processingStart);
                     if (config.processInRelay) applyPendingControlIfAvailable(bridge);
                     bridge.processToStereo(captureScratch.data(), stereoScratch.data(), frames);
+                    QueryPerformanceCounter(&processingEnd);
+                    const auto elapsed = static_cast<std::uint64_t>(
+                        (processingEnd.QuadPart - processingStart.QuadPart) * 10000000.0 / frequency.QuadPart);
+                    processingTime100ns.fetch_add(elapsed, std::memory_order_relaxed);
+                    processedFrames.fetch_add(frames, std::memory_order_relaxed);
+                    auto previousMax = maxProcessingTime100ns.load(std::memory_order_relaxed);
+                    while (elapsed > previousMax && !maxProcessingTime100ns.compare_exchange_weak(
+                        previousMax, elapsed, std::memory_order_relaxed)) {}
                     if (ring.push(stereoScratch.data(), frames)) {
                         overruns.fetch_add(1, std::memory_order_relaxed);
                     }
@@ -469,13 +499,15 @@ struct WasapiRelay::Impl {
 
             if (waitResult == WAIT_OBJECT_0 + 2) {
                 UINT32 padding = 0;
-                if (FAILED(destinationClient->GetCurrentPadding(&padding))) continue;
+                hr = destinationClient->GetCurrentPadding(&padding);
+                if (FAILED(hr)) { failStream(hr); continue; }
                 const UINT32 available = destinationBufferFrames > padding
                     ? destinationBufferFrames - padding : 0;
                 if (available == 0) continue;
 
                 BYTE* rawOutput = nullptr;
-                if (FAILED(renderClient->GetBuffer(available, &rawOutput)) || !rawOutput) continue;
+                hr = renderClient->GetBuffer(available, &rawOutput);
+                if (FAILED(hr) || !rawOutput) { failStream(FAILED(hr) ? hr : E_POINTER); continue; }
                 auto* output = reinterpret_cast<float*>(rawOutput);
                 const std::size_t copied = ring.pop(output, available);
                 bufferedFrames.store(ring.sizeFrames(), std::memory_order_relaxed);
@@ -486,7 +518,8 @@ struct WasapiRelay::Impl {
                         0.0f);
                     underruns.fetch_add(1, std::memory_order_relaxed);
                 }
-                renderClient->ReleaseBuffer(available, 0);
+                hr = renderClient->ReleaseBuffer(available, 0);
+                if (FAILED(hr)) { failStream(hr); continue; }
                 renderedFrames.fetch_add(copied, std::memory_order_relaxed);
             }
         }
@@ -530,6 +563,11 @@ RelayStats WasapiRelay::stats() const noexcept {
         impl_->bufferedFrames.load(std::memory_order_relaxed),
         impl_->appliedControlRevision.load(std::memory_order_relaxed),
         impl_->clockCorrectionPpm.load(std::memory_order_relaxed),
+        impl_->captureDiscontinuities.load(std::memory_order_relaxed),
+        impl_->processedFrames.load(std::memory_order_relaxed),
+        impl_->processingTime100ns.load(std::memory_order_relaxed),
+        impl_->maxProcessingTime100ns.load(std::memory_order_relaxed),
+        impl_->lastErrorHresult.load(std::memory_order_relaxed),
     };
 }
 

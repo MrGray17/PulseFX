@@ -6,6 +6,8 @@ import {
   SkipForward, SlidersHorizontal, Sparkles, Trash2, Volume2, VolumeX, Waves,
 } from 'lucide-react';
 import { pulsefxApi } from './pulsefxApi.js';
+import { AdaptiveTools } from './adaptiveTools.jsx';
+import { SignatureModeControl } from './signatureModeControl.jsx';
 import './styles.css';
 import { normalizeProfiles, normalizeProfile, speakerValues, speakerNames, eqAnchors, setCoarseBand, signaturePreferences } from './audioProfiles.js';
 
@@ -129,6 +131,7 @@ function App() {
   const [profiles, setProfiles] = useState([]);
   const [profileName, setProfileName] = useState('');
   const [profileBusy, setProfileBusy] = useState(false);
+  const profileBusyRef = useRef(false);
   const [profileMessage, setProfileMessage] = useState('');
   const [eqView, setEqView] = useState('31');
   const [signaturePrefs,setSignaturePrefs]=useState(()=>signaturePreferences());
@@ -371,7 +374,8 @@ function App() {
     setProfileMessage('Saved '+next.name);
   };
   const applyProfile = async (profile) => {
-    if (profileBusy) return;
+    if (profileBusyRef.current) return;
+    profileBusyRef.current = true;
     setProfileBusy(true); setProfileMessage('');
     const previous = captureProfile('Previous settings');
     const send = async (name,...args) => {
@@ -416,7 +420,7 @@ function App() {
     } catch (error) {
       try { await applyNative(previous); setProfileMessage('Profile failed; previous controls restored. '+error.message); }
       catch { setProfileMessage('Profile failed and recovery was incomplete. Restart PulseFX to restore saved settings.'); }
-    } finally { setProfileBusy(false); }
+    } finally { profileBusyRef.current = false; setProfileBusy(false); }
   };
   const updateSignaturePreference=(patch)=>{
     const next=signaturePreferences({...signaturePrefs,...patch});
@@ -585,6 +589,7 @@ function App() {
   useEffect(() => {
     if (!hydrated) return undefined;
     return pulsefxApi.onQuickAction((message) => {
+      if (profileBusyRef.current && ['preset','effect'].includes(message?.action)) return;
       if (message?.action === 'tab' && ['enhance','equalizer','headphones','apps','player','radio','settings'].includes(message.tab)) {
         if (message.tab === 'radio') openRadio(); else setActiveTab(message.tab);
       } else if (message?.action === 'preset' && presets[message.preset]) {
@@ -622,6 +627,8 @@ function App() {
   const hasDrops = (stats.underruns ?? 0) > 0 || (stats.overruns ?? 0) > 0;
 
   return <main className="app-shell">
+    <div id="signature-mode-root" inert={profileBusy ? true : undefined}><SignatureModeControl/></div>
+    {hydrated && <div id="adaptive-tools-root" inert={profileBusy ? true : undefined}><AdaptiveTools signaturePrefs={signaturePrefs} updateSignaturePreference={updateSignaturePreference} selectedHeadphone={selectedHeadphone}/></div>}
     <audio ref={audioRef} src={mediaSource || undefined} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onTimeUpdate={(event) => setMediaTime(event.currentTarget.currentTime)} onDurationChange={(event) => setMediaDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onEnded={() => { if (mediaKind === 'local') nextTrack(); else setIsPlaying(false); }}/>
     <header className="titlebar">
       <div className="brand"><div className="brand-mark"><AudioLines size={18}/></div><div><strong>PulseFX</strong><span>system audio</span></div></div>

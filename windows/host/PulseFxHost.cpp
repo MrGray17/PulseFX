@@ -11,6 +11,7 @@
 #include "pulsefx/SignatureDeviceAnalysis.h"
 #include "pulsefx/SignatureSpatialProfileBank.h"
 #include <Windows.h>
+#include <psapi.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -349,13 +350,14 @@ private:
         if (!relay_.start(nextSource, nextDestination, config)) {
             sourceId_ = nextSource;
             destinationId_ = nextDestination;
-            lastError_ = "WASAPI relay failed to start";
+            lastError_ = "WASAPI relay failed to start (HRESULT " + std::to_string(relay_.stats().lastErrorHresult) + ")";
             return false;
         }
 
         sourceId_ = nextSource;
         destinationId_ = nextDestination;
         lastError_.clear();
+        ++streamGeneration_;
         return true;
     }
 
@@ -395,7 +397,7 @@ private:
     std::string handleInteractiveLocked(const HostCommand& command) {
         bool value = false;
         if (command.args.size() != 1 || !parseBool(command.args[0], value)) return errorJson("interactive expects boolean");
-        interactive_ = value;
+        defaultLowLatency_ = value;
         refreshSignatureAfterPreferenceLocked();
         return ackJson("interactive");
     }
@@ -614,7 +616,7 @@ private:
         if (command.name == "pitch") {
             value = std::clamp(value, -5.0f, 5.0f);
             manualControl_.processor.pitchSemitones = value;
-            control_.processor.pitchSemitones = mode_ == ProcessingMode::Signature && interactive_ ? 0.0f : value;
+            control_.processor.pitchSemitones = mode_ == ProcessingMode::Signature && effectiveLowLatencyLocked() ? 0.0f : value;
             pushControlLocked();
             return ackJson(command.name);
         }
@@ -720,6 +722,15 @@ private:
 
     std::string statusJsonLocked() const {
         const RelayStats stats = relay_.stats();
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        memory.cb = sizeof(memory);
+        const bool memoryAvailable = K32GetProcessMemoryInfo(GetCurrentProcess(),
+            reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        const bool cpuAvailable = GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) != FALSE;
+        const auto ticks = [](FILETIME value) {
+            return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+        };
         const BridgeTelemetrySnapshot telemetry = ApoProcessorBridge::telemetry();
         const bool routingActive = !sourceId_.empty() && defaultRenderDeviceId() == sourceId_;
         std::string effectiveError = lastError_;
@@ -793,6 +804,15 @@ private:
             << "\"bufferedFrames\":" << stats.bufferedFrames << ','
             << "\"controlRevision\":" << stats.controlRevision << ','
             << "\"clockCorrectionPpm\":" << stats.clockCorrectionPpm << ','
+            << "\"streamGeneration\":" << streamGeneration_ << ','
+            << "\"captureDiscontinuities\":" << stats.captureDiscontinuities << ','
+            << "\"processedFrames\":" << stats.processedFrames << ','
+            << "\"processingTime100ns\":" << stats.processingTime100ns << ','
+            << "\"maxProcessingTime100ns\":" << stats.maxProcessingTime100ns << ','
+            << "\"lastErrorHresult\":" << stats.lastErrorHresult << ','
+            << "\"workingSetBytes\":" << (memoryAvailable ? std::to_string(memory.WorkingSetSize) : "null") << ','
+            << "\"privateBytes\":" << (memoryAvailable ? std::to_string(memory.PrivateUsage) : "null") << ','
+            << "\"processCpu100ns\":" << (cpuAvailable ? std::to_string(ticks(kernel) + ticks(user)) : "null") << ','
             << "\"sampleRate\":" << telemetry.sampleRate << ','
             << "\"inputChannels\":" << telemetry.inputChannels << ','
             << "\"processorLatencyFrames\":" << telemetry.processorLatencyFrames << ','
@@ -820,7 +840,7 @@ private:
     ApoControlState control_{};
     ProcessingMode mode_{ProcessingMode::Signature};
     SignatureInputs signatureInputs_{};
-        bool autoContent_{false};
+    bool autoContent_{false};
     SpatialProfileTuning listenerTuning_{};
     SignaturePlan signaturePlan_{};
     SignatureSpatialProfileBank spatialProfiles_{};
@@ -834,6 +854,7 @@ private:
     SceneSelection activeScene_{};
     bool calibrationEnabled_{false};
     SpatialProfileTuning calibrationTuning_{};
+    std::uint64_t streamGeneration_{0};
     std::wstring sourceId_{};
     std::wstring destinationId_{};
     std::wstring preferredDestinationId_{};

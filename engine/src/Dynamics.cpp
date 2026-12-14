@@ -53,9 +53,9 @@ void Dynamics::reset() noexcept {
 
 void Dynamics::processStereo(float& left, float& right) noexcept {
     const float amount = amount_.next();
-    if (amount <= 1.0e-5f) {
-        // Keep the detector responsive even at zero strength. The gain is
-        // already ramped to unity by the smoothed amount.
+    if (amount <= 1.0e-5f && std::abs(gain_ - 1.0f) <= 1.0e-5f) {
+        // The amount and gain have independent release envelopes. Both must
+        // settle before bypass, or the remaining attenuation becomes a click.
         const float peak = std::max(std::abs(left), std::abs(right));
         const float coeff = peak > detector_ ? detectorAttackCoeff_ : detectorReleaseCoeff_;
         detector_ = coeff * detector_ + (1.0f - coeff) * peak;
@@ -79,9 +79,10 @@ void Dynamics::processStereo(float& left, float& right) noexcept {
     const float gainCoeff = targetGain < gain_ ? gainAttackCoeff_ : gainReleaseCoeff_;
     gain_ = gainCoeff * gain_ + (1.0f - gainCoeff) * targetGain;
 
-    left *= gain_;
-    right *= gain_;
-    gainReductionDb_ = std::max(0.0f, -linearToDb(std::min(gain_, 1.0f)));
+    const float appliedGain = static_cast<float>(gain_);
+    left *= appliedGain;
+    right *= appliedGain;
+    gainReductionDb_ = std::max(0.0f, -linearToDb(std::min(appliedGain, 1.0f)));
 }
 
 } // namespace pulsefx

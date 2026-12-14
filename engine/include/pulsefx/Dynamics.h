@@ -17,7 +17,7 @@ private:
 
     float sampleRate_{48000.0f};
     float detector_{0.0f};
-    float gain_{1.0f};
+    double gain_{1.0};
     float gainReductionDb_{0.0f};
     bool nightMode_{false};
     float detectorAttackCoeff_{0.0f};
