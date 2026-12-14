@@ -207,3 +207,15 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
   Signature is selected. New installer preparation and physical listening remain
   pending. Do not re-enable surround or master processing without communicating
   with the user after installing the corrected engine.
+
+- Installed 0.2.2 through the guarded physical-default shutdown, installer exit
+  0. Corrected native worker 18408 restored Manual/bypassed/Surround 0. Installed
+  native SHA256 `100ecba146b69552c3406da6cbac495b6f1d3bced4ca37977528aff502f2a4ff`
+  matches the corrected build. Windows remains on AB13X during software work.
+- Further UI inspection found that selecting an enabled effect toggled it Off;
+  dragging its intensity afterward only changed the saved value. Version 0.2.3
+  separates effect selection from its explicit power button. Native commands
+  were also moved out of replayable React state updaters. A new regression proves
+  selection preserves power and slider input sends exactly one native command.
+  All 22 UI tests pass. The packaged 0.2.2 bypass display was also verified live
+  with the existing native worker, without changing audio state.

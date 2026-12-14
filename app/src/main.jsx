@@ -464,16 +464,16 @@ function App() {
 
   const setEffectTo = (id, turningOn) => {
     setActiveEffect(id);
-    setEffectEnabled((current) => {
-      if (Boolean(current[id]) === turningOn) return current;
-      const next = { ...current, [id]: turningOn };
-      const changed = new Set([id]);
-      if (turningOn) {
-        for (const blocked of incompatible[id] ?? []) { if (next[blocked]) changed.add(blocked); next[blocked] = false; }
-      }
-      for (const effectId of changed) sendEffect(effectId, Boolean(next[effectId]), effectAmounts[effectId] ?? 0);
-      return next;
-    });
+    if (Boolean(effectEnabled[id]) === turningOn) return;
+    const next = { ...effectEnabled, [id]: turningOn };
+    const changed = new Set([id]);
+    if (turningOn) {
+      for (const blocked of incompatible[id] ?? []) { if (next[blocked]) changed.add(blocked); next[blocked] = false; }
+    }
+    setEffectEnabled(next);
+    // React may replay state updaters in Strict Mode. Native commands are side
+    // effects and must be sent once from the event handler instead.
+    for (const effectId of changed) sendEffect(effectId, Boolean(next[effectId]), effectAmounts[effectId] ?? 0);
   };
   const toggleEffect = (id) => setEffectTo(id, !Boolean(effectEnabled[id]));
   const toggleMaster = () => { const next = !enabled; setEnabled(next); run('enabled', next); };
@@ -679,7 +679,7 @@ function App() {
       <div className="content" inert={profileBusy ? true : undefined}>
         {activeTab === 'enhance' && <section className="enhancer-card">
           {processingMode === 'signature' && <p className="control-mode-note">Signature controls the current sound. Adjusting an effect below switches to your saved Manual settings.</p>}
-          <div className="effects-strip">{effects.map((effect) => { const Icon = effect.icon; const on = Boolean(effectEnabled[effect.id]); return <button key={effect.id} aria-pressed={on} onClick={() => toggleEffect(effect.id)} className={activeEffect === effect.id ? 'effect-chip selected' : 'effect-chip'}><span className={on ? 'effect-led on' : 'effect-led'}/><Icon size={17}/><span>{effect.label}</span></button>; })}</div>
+          <div className="effects-strip">{effects.map((effect) => { const Icon = effect.icon; const on = Boolean(effectEnabled[effect.id]); return <div key={effect.id} className={activeEffect === effect.id ? 'effect-chip selected' : 'effect-chip'}><button className="effect-select" aria-pressed={activeEffect === effect.id} onClick={() => setActiveEffect(effect.id)}><Icon size={17}/><span>{effect.label}</span></button><button className={on ? 'effect-power on' : 'effect-power'} aria-label={`Toggle ${effect.label}`} aria-pressed={on} onClick={() => toggleEffect(effect.id)}><Power size={13}/></button></div>; })}</div>
           <div className="focus-zone"><div className="focus-copy"><p className="kicker">{!enabled ? 'PROCESSING OFF' : processingMode === 'signature' ? 'SAVED MANUAL SETTING' : effectEnabled[activeEffect] ? 'ACTIVE EFFECT' : 'EFFECT OFF'}</p><h1>{active.label}</h1><p>{active.description}</p></div><div className="dial-wrap"><div className="dial-halo" style={{ '--intensity': `${intensity * 3.6}deg` }}><div className="dial"><ActiveIcon size={34}/><strong>{intensity}%</strong><span>Intensity</span></div></div><input aria-label={`${active.label} intensity`} className="dial-range" type="range" min="0" max="100" value={intensity} onChange={(event) => updateEffectAmount(event.target.value)}/></div><div className="quick-controls"><label><span><small>PREAMP</small><strong>{preamp > 0 ? '+' : ''}{preamp.toFixed(1)} dB</strong></span><input aria-label="Preamp" type="range" min="-12" max="9" step="0.5" value={preamp} onChange={(event) => changePreamp(event.target.value)}/></label><label><span><small>PITCH</small><strong>{pitch > 0 ? '+' : ''}{pitch.toFixed(1)} st</strong></span><input aria-label="Pitch semitones" type="range" min="-5" max="5" step="0.1" value={pitch} onChange={(event) => changePitch(event.target.value)}/></label><button aria-label="Toggle headphone correction" className={headphoneEq ? 'headphone-toggle on' : 'headphone-toggle'} onClick={toggleHeadphoneEq}><Headphones size={17}/><span><small>HEADPHONE EQ</small><strong>{headphoneEq ? selectedHeadphone?.name || 'Enabled' : 'Off'}</strong></span><i/></button></div></div>
         </section>}
 
