@@ -247,3 +247,15 @@ The black-box tools live under `tools/`; acceptance criteria and reference strat
 ## Release rule
 
 Automated CI is necessary but not sufficient for a system-wide audio product. PulseFX becomes a validated release only after the **exact release-candidate commit** passes the complete CI/package matrix **and** the trusted signing, physical Windows, and controlled listening/reference gates above are completed.
+
+## Daily-use release candidate
+
+- Named sound profiles preserve mode, EQ, effects, pitch, speaker levels, headphone model and Signature preferences. They intentionally exclude system routing and master on/off.
+- 10-band view edits groups of the existing 31-band equalizer; it is not a measured Boom 10-band transfer function.
+- Virtual speaker controls attenuate the wet 5.1/7.1 render only. Stereo and dry downmix stay independent. Channel layout and external endpoint capabilities need physical validation.
+- Signature listening scenes are manually selectable; opt-in Auto conservatively infers a **global** scene from active known application classes, falling back for unknown or mixed sources. Individual per-app DSP cannot be applied to the already-mixed WASAPI stream.
+- Interactive Signature bypasses pitch shifting and reduces optional enhancement. It is not a measured end-to-end low-latency guarantee.
+- Spatial timing and cross-ear gain let a listener tune the existing stereo HRTF; these are preference controls, not personalized HRTF measurements. Save a named profile for each headphone if desired.
+- Windows login startup is opt-in for packaged builds; the controller launches in the tray and preserves an explicitly configured external endpoint.
+
+All of these changes are software candidates until their exact combined commit passes CI and actual Windows/listening validation. Boom sound equivalence and superiority remain unmeasured.

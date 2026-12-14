@@ -47,6 +47,13 @@ export const pulsefxApi = {
     if (!desktop) throw new Error('Headphone profiles are available only in the desktop app.');
     return desktop.applyHeadphoneProfile(modelPath);
   },
+  async getLoginState() {
+    return typeof desktop?.getLoginState==='function' ? desktop.getLoginState() : {available:false,enabled:false};
+  },
+  async setLoginState(enabled) {
+    if(typeof desktop?.setLoginState!=='function') throw new Error('Startup is unavailable.');
+    return desktop.setLoginState(enabled);
+  },
   async openAudioFiles() {
     if (!desktop) return [];
     return desktop.openAudioFiles();

@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('pulsefx', {
   saveSettings(settings) { return ipcRenderer.invoke('pulsefx:settings:save', settings); },
   listHeadphones() { return ipcRenderer.invoke('pulsefx:autoeq:list'); },
   applyHeadphoneProfile(modelPath) { return ipcRenderer.invoke('pulsefx:autoeq:apply', modelPath); },
+  getLoginState() { return ipcRenderer.invoke('pulsefx:login:get'); },
+  setLoginState(enabled) { return ipcRenderer.invoke('pulsefx:login:set', enabled); },
   openAudioFiles() { return ipcRenderer.invoke('pulsefx:media:open'); },
   searchRadio(query = '') { return ipcRenderer.invoke('pulsefx:radio:search', query); },
   browseRadio(mode, countryCode = '') { return ipcRenderer.invoke('pulsefx:radio:browse', { mode, countryCode }); },

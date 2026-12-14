@@ -32,6 +32,28 @@ let appQuitting = false;
 const pending = [];
 const pendingQuickActions = [];
 
+// Opt-in startup keeps the explicitly selected virtual endpoint when the
+// portable build is relaunched at Windows login.
+const externalArg=process.argv.find(arg=>arg.startsWith('--pulsefx-external-source='));
+if (externalArg) process.env.PULSEFX_EXTERNAL_SOURCE=externalArg.slice('--pulsefx-external-source='.length);
+function loginOptions() {
+  const args=['--pulsefx-background'];
+  if(process.env.PULSEFX_EXTERNAL_SOURCE) args.push('--pulsefx-external-source='+process.env.PULSEFX_EXTERNAL_SOURCE);
+  return {path:process.execPath,args};
+}
+function loginState() {
+  if(process.platform!=='win32'||!app.isPackaged) return {available:false,enabled:false};
+  return {available:true,enabled:app.getLoginItemSettings(loginOptions()).openAtLogin===true};
+}
+ipcMain.handle('pulsefx:login:get',()=>loginState());
+ipcMain.handle('pulsefx:login:set',(_event,enabled)=>{
+  if(typeof enabled!=='boolean'||!loginState().available) throw new Error('Windows startup unavailable');
+  app.setLoginItemSettings({...loginOptions(),openAtLogin:enabled});
+  const state=loginState();
+  if(state.enabled!==enabled) throw new Error('Windows did not confirm the startup change');
+  return state;
+});
+
 function settingsPath() {
   return path.join(app.getPath('userData'), 'settings.json');
 }
@@ -430,7 +452,7 @@ async function createTray() {
   refreshTrayMenu();
 }
 
-function createWindow() {
+function createWindow(startHidden = false) {
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -452,7 +474,7 @@ function createWindow() {
   createdWindow.webContents.once('did-finish-load', () => {
     if (mainWindow === createdWindow) flushQuickActions();
   });
-  createdWindow.once('ready-to-show', () => createdWindow.show());
+  if (!startHidden) createdWindow.once('ready-to-show', () => createdWindow.show());
   if (process.argv.includes('--dev')) {
     createdWindow.loadURL('http://127.0.0.1:5173');
   } else {
@@ -547,9 +569,10 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    createWindow();
+    const background=process.argv.includes('--pulsefx-background')&&!initialMediaAction;
+    try { await createTray(); } catch { /* No tray: show the controller. */ }
+    createWindow(background&&Boolean(tray));
     if (initialMediaAction) forwardMediaLaunch(initialMediaAction);
-    await createTray();
     registerShortcuts(loadSettings().shortcuts);
     try { await startHost(); } catch (error) {
       broadcast('pulsefx:host-state', { running: false, error: error.message });

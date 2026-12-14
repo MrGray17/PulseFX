@@ -69,6 +69,8 @@ async function installDesktopMock(page) {
         const name = modelPath.endsWith('studio-one') ? 'Acme Studio One' : 'Acme Travel Two';
         return { ok: true, revision: '7ae0f56d-test-revision', model: { path: modelPath, name }, preampDb: -4.2, filters: 10 };
       },
+      async getLoginState() { return {available:true,enabled:false}; },
+      async setLoginState(enabled) { push('setLoginState',{enabled}); return {available:true,enabled}; },
       async openAudioFiles() {
         push('openAudioFiles');
         return [
@@ -399,5 +401,16 @@ test('adaptive scene and interactive preferences reach the native host', async (
   await expectNativeCommand(page,'interactive',args=>args[0]===true);
   await setRange(page.getByLabel('Spatial timing'),1.1);
   await expectNativeCommand(page,'spatial_tuning',args=>Math.abs(Number(args[0])-1.1)<0.001);
+  expect(errors).toEqual([]);
+});
+
+test('startup is explicitly opt-in',async ({page})=>{
+  const errors=[];await openReadyApp(page,errors);
+  await page.getByRole('button',{name:'Settings'}).click();
+  await page.getByRole('button',{name:'Enable startup'}).click();
+  await expect(page.getByRole('button',{name:'Disable startup'})).toBeEnabled();
+  expect((await getCalls(page,'setLoginState')).at(-1)?.enabled).toBe(true);
+  await page.getByRole('button',{name:'Disable startup'}).click();
+  await expect(page.getByRole('button',{name:'Enable startup'})).toBeEnabled();
   expect(errors).toEqual([]);
 });
