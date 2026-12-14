@@ -29,10 +29,17 @@ public:
         constexpr float kIntegral = 0.00002f;
         constexpr float kMaxCorrection = 0.0020f; // +/- 2000 ppm hard recovery bound.
 
-        integral_ = std::clamp(
-            integral_ + error * kIntegral,
-            -kMaxCorrection,
-            kMaxCorrection);
+        // Do not accumulate error while the proportional term already asks for
+        // more than the hardware recovery bound. Otherwise an empty startup
+        // queue leaves minutes of negative integral after the queue recovers.
+        const float candidate = std::clamp(integral_ + error * kIntegral,
+            -kMaxCorrection, kMaxCorrection);
+        const float candidateRequest = error * kProportional + candidate;
+        if (std::abs(candidateRequest) <= kMaxCorrection ||
+            (candidateRequest > kMaxCorrection && error < 0.0f) ||
+            (candidateRequest < -kMaxCorrection && error > 0.0f)) {
+            integral_ = candidate;
+        }
         const float requested = std::clamp(
             error * kProportional + integral_,
             -kMaxCorrection,

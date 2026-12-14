@@ -3,10 +3,14 @@ const { nativeArgs, parseProfile, parseRecommendedIndex } = require('./autoeq.cj
 
 const catalog = parseRecommendedIndex([
   '# Recommended Results',
+  '- [Variant (ANC On)](./source/Variant%20(ANC%20On))',
+  '- [Nested (pads (A))](./source/Nested%20(pads%20(A)))',
+  '- [Variant (ANC On)](./source/Variant%20(ANC%20On))',
   ...Array.from({ length: 5001 }, (_, index) => `- [Model ${index}](./source/Model%20${index})`),
 ].join('\n'));
-assert.equal(catalog.length, 5001);
-assert.deepEqual(catalog[0], { name: 'Model 0', path: 'source/Model 0' });
+assert.equal(catalog.length, 5003);
+assert.deepEqual(catalog[0], { name: 'Variant (ANC On)', path: 'source/Variant (ANC On)' });
+assert.deepEqual(catalog[1], { name: 'Nested (pads (A))', path: 'source/Nested (pads (A))' });
 
 const profile = parseProfile([
   'Preamp: -5.7 dB',

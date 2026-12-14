@@ -16,6 +16,8 @@ struct AudioSessionInfo {
     bool muted{false};
     bool audibleActive{false};
     bool active{false};
+    bool meterAvailable{false};
+    float peak{0.0f};
 };
 
 std::vector<AudioSessionInfo> enumerateAudioSessions(const std::wstring& renderDeviceId);

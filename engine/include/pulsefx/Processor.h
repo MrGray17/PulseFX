@@ -52,6 +52,9 @@ public:
     const Limiter& limiter() const noexcept { return limiter_; }
     float headroomStress() const noexcept { return headroomStress_; }
     float masterWetMix() const noexcept { return masterWet_.current(); }
+    float drySignalRms() const noexcept { return drySignalRms_; }
+    float outputSignalRms() const noexcept { return outputSignalRms_; }
+    float enhancementDeltaRms() const noexcept { return enhancementDeltaRms_; }
     float headroomEnhancementBlend() const noexcept;
     std::size_t latencySamples() const noexcept;
     void processInterleaved(float* samples, std::size_t frames, std::size_t channels) noexcept;
@@ -72,6 +75,9 @@ private:
     ProcessorParameters parameters_{};
     float sampleRate_{48000.0f};
     float headroomStress_{0.0f};
+    float drySignalRms_{0.0f};
+    float outputSignalRms_{0.0f};
+    float enhancementDeltaRms_{0.0f};
     float headroomAttackCoeff_{0.0f};
     float headroomReleaseCoeff_{0.0f};
     SmoothedValue preampGain_{};

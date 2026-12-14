@@ -78,6 +78,7 @@ void SpatialSurround::prepare(float sampleRate) noexcept {
     }
     reflectionDampingCoeff_ = onePoleCoeff(clampedRate, 5200.0f);
     smoothing_ = 1.0f - std::exp(-1.0f / (0.026f * clampedRate));
+    imageEnvelopeCoeff_ = 1.0f - std::exp(-1.0f / (0.035f * clampedRate));
     reset();
 }
 
@@ -144,6 +145,7 @@ void SpatialSurround::reset() noexcept {
     dryLowLeft_ = dryLowRight_ = 0.0f;
     wetLowLeft_ = wetLowRight_ = 0.0f;
     reflectionDampedLeft_ = reflectionDampedRight_ = 0.0f;
+    imageMidEnvelope_ = imageSideEnvelope_ = 0.0f;
     amountCurrent_ = amountTarget_;
 }
 
@@ -221,9 +223,14 @@ void SpatialSurround::processStereo(float& left, float& right) noexcept {
 
     const float mid = 0.5f * (dryLeft + dryRight);
     const float side = 0.5f * (dryLeft - dryRight);
-    const float imageEnergy = std::abs(mid) + std::abs(side) + 1.0e-6f;
-    const float centerConfidence = std::clamp(std::abs(mid) / imageEnergy, 0.0f, 1.0f);
-    const float sideDominance = std::clamp(std::abs(side) / imageEnergy, 0.0f, 1.0f);
+    // Estimate the image over an envelope, not individual samples. Instantaneous
+    // abs(mid)/abs(side) ratios modulated the HRTF wet gain at audio frequencies
+    // and generated intermodulation on ordinary independent stereo material.
+    imageMidEnvelope_ += (std::abs(mid) - imageMidEnvelope_) * imageEnvelopeCoeff_;
+    imageSideEnvelope_ += (std::abs(side) - imageSideEnvelope_) * imageEnvelopeCoeff_;
+    const float imageEnergy = imageMidEnvelope_ + imageSideEnvelope_ + 1.0e-6f;
+    const float centerConfidence = std::clamp(imageMidEnvelope_ / imageEnergy, 0.0f, 1.0f);
+    const float sideDominance = std::clamp(imageSideEnvelope_ / imageEnergy, 0.0f, 1.0f);
 
     // Strong phantom-center material receives less HRTF wet energy so vocals
     // stay focused. Already extreme/anti-phase stereo also backs the renderer

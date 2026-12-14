@@ -113,3 +113,128 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
 - **Further audible probes are paused.** Obtain explicit confirmation that
   earphones are removed before enabling lab sound. Native lab probe and live
   harness now refuse audible testing by default. Continue silent/offline checks.
+
+
+## Installed testing build and integration result
+
+- Exact runtime commit `1735ad9` passed all nine CI jobs:
+  https://github.com/MrGray17/PulseFX/actions/runs/49330503927 .
+- PRs #9, #10, #11 and #12 are all marked merged. Main merge commit:
+  `d81dc35de40251d28512daafb4c5b1db96d0c8d2`.
+- Tested Windows installer/ZIP are attached to the owner-visible draft release:
+  https://github.com/MrGray17/PulseFX/releases/tag/untagged-ad7fda7a351340e713b2 .
+  Desktop binary is unsigned; the external VB-CABLE kernel catalog was verified.
+- Per-user installation exited 0 without elevation at
+  `%LOCALAPPDATA%/Programs/PulseFX`. Actual packaged smoke passed including safe
+  shutdown; results in `artifacts/packaged-BZIE5q/results.json`.
+- User asked to open the app. It is installed and open in the user's interactive
+  Windows session. Tool launches must clear inherited `ELECTRON_RUN_AS_NODE=1`.
+  Native engine is running in Signature, enabled, source VB-CABLE, physical output
+  AB13X, output preference Auto. Windows multimedia playback remains AB13X, so
+  system-wide routing is **not yet active**. User must select CABLE Input in
+  Windows media playback once ready; keep a physical communications default.
+- No generated test sound is running or permitted while earphones are worn.
+- Live harness environment isolation was corrected: BackgroundClient now accepts
+  an explicit environment for lab process startup; the earlier live harness
+  created an isolated environment but did not pass it into its native launcher.
+  Do not rerun this audible harness without the explicit user confirmation.
+- Remaining non-runtime helper fixes are on integration/windows-runtime-baseline;
+  tested app binaries correspond to runtime commit 1735ad9, not later helper edits.
+
+## Follow-up: user's missing enhancement, dropout banner and AutoEq failure
+
+- Windows multimedia playback is now CABLE Input and routingActive is true.
+  Read-only session enumeration found Brave on CABLE Input and only the native
+  worker on AB13X, with active peak meters. No generated sound or recording was
+  used. This supports the expected routing but does not prove audible benefit.
+- The user's On/Off comparison still produced **no perceived difference** after
+  Signature was enabled. Keep this issue open. Later state reads showed Manual
+  and master bypass again while the user explored controls; do not treat setting
+  Signature once as validation of the full user experience.
+- Eleven cumulative underruns and three capture discontinuities stayed unchanged
+  during the initial sampling window. The header incorrectly reported historical
+  counts forever. New health tracking baselines reconnects, warns for ten seconds
+  after observed increases, and keeps cumulative totals visible. Unit and actual
+  browser regression tests pass.
+- The old drift target used four times allocated render capacity: 2238 * 4 frames
+  on AB13X, targeting about 186.5 ms of queue. Live queue readings grew toward
+  that value. The update uses three scheduling periods (30 ms minimum), primes
+  its reserve immediately and prevents controller windup. Hardware behavior of
+  this change must be verified after upgrading the active native worker.
+- Added allocation-free input/output/difference RMS telemetry and Diagnostics
+  meters, validated with offline multitone samples at 44.1/48/96 kHz. These are
+  signal-path diagnostics, not listening scores or evidence of superiority.
+- AutoEq's parser rejected literal parentheses in ANC/pad variant paths. Fixed
+  delimiter handling; the actual pinned upstream index now parses all 6033
+  entries. The catalog contains no AB13X name match. No unrelated correction has
+  been selected. Parser regressions include nested parentheses and duplicates.
+- Version 0.2.1 software checks: 13 native suites and all 20 previous UI tests
+  passed; the added recent-vs-historical dropout UI regression also passed.
+  User-mode installer and ZIP are built. The actual packaged 0.2.1 UI/IPC loaded
+  all 6033 catalog entries and correctly found no AB13X match without changing
+  the active installed worker or its controls (`artifacts/autoeq-runtime-NwS6Pq`).
+  Installing requires the existing
+  guarded stop: physical Windows playback defaults before stopping the native
+  engine. Preserve that guard and the user's volume; do not kill the active
+  worker to bypass it. Runtime meters and audible behavior remain unverified.
+
+## Installed 0.2.1 and reported surround distortion
+
+- User selected physical AB13X defaults. Verified all three Windows roles were
+  physical, closed only Electron processes, requested guarded native quit, and
+  confirmed `--check-stopped`. Per-user 0.2.1 installation exited 0. Installed
+  native SHA256 matches the packaged/source binary; application reopened.
+- User restored regular CABLE Input as media playback default. Native worker
+  1748 reported routing active, AB13X sink, physical volume scalar 0.1. Real music
+  produced nonzero input, output and aligned processing-difference RMS readings.
+- A 20.763-second observational window had no *new* underruns, overruns or capture
+  discontinuities. Queue range 27.90–40.46 ms, DSP declared latency 5 ms, working
+  set 15,978,496 bytes, private bytes 4,329,472. Process CPU was 11.06% of one core
+  over that window. The user changed Signature/Manual controls during sampling;
+  this is neither a stable comparative benchmark nor end-to-end latency proof.
+  One initial underrun and one capture discontinuity remain in lifetime totals.
+- User reported static with Manual 3D Surround at 50%. Immediately bypassed the
+  master; the user confirmed the static stopped. Keep processing Off. No tones
+  or recording were used. The user's weak/no parameter response remains open.
+- Offline investigation reproduced surround intermodulation: instantaneous
+  mid/side image ratios modulated the wet mix at audio frequencies. Replaced
+  them with 35 ms level envelopes. At 44.1 kHz, a coherent independent stereo
+  carrier test's left-output residual RMS ratio fell from 0.0194924 to 0.000134446.
+  Corrected residuals at 48/96 kHz are 0.000135304/0.000138448. This is an offline
+  distortion regression, not validation that the user's static is fixed.
+- 13 native suites and 21 UI tests pass after the surround correction. Version
+  0.2.2 adds an explicit bypass notice and labels saved Manual controls while
+  Signature is selected. New installer preparation and physical listening remain
+  pending. Do not re-enable surround or master processing without communicating
+  with the user after installing the corrected engine.
+
+- Installed 0.2.2 through the guarded physical-default shutdown, installer exit
+  0. Corrected native worker 18408 restored Manual/bypassed/Surround 0. Installed
+  native SHA256 `100ecba146b69552c3406da6cbac495b6f1d3bced4ca37977528aff502f2a4ff`
+  matches the corrected build. Windows remains on AB13X during software work.
+- Further UI inspection found that selecting an enabled effect toggled it Off;
+  dragging its intensity afterward only changed the saved value. Version 0.2.3
+  separates effect selection from its explicit power button. Native commands
+  were also moved out of replayable React state updaters. A new regression proves
+  selection preserves power and slider input sends exactly one native command.
+  All 22 UI tests pass. The packaged 0.2.2 bypass display was also verified live
+  with the existing native worker, without changing audio state.
+
+- Actual packaged 0.2.3 renderer/IPC/native control check passed while bypassed:
+  selecting Bass preserved its enabled state; slider 30 -> 42 -> 30 reached the
+  native controls and restored the starting value. Worker remained 18408 and
+  processing stayed Off (`artifacts/control-runtime-ohWbyU`). Installed 0.2.3
+  exited 0 and reopened using the user's already-selected physical defaults.
+- Enabling login startup uncovered an actual Electron reporting mismatch:
+  correct `HKCU/Software/Microsoft/Windows/CurrentVersion/Run/PulseFXAudioEngine`
+  command was written and launchItems/executableWillLaunchAtLogin report it
+  enabled, but openAtLogin is false. The former UI consequently threw an error.
+  New state detection matches the owned user entry's exact name, native path
+  and StartupApproved enabled state. Unit cases reject disabled, stale-path,
+  other-name and machine entries. Actual Windows API check passes
+  (`artifacts/startup-native-state-1yjy1Q`).
+- Native-engine login startup was enabled for this user's requested persistent
+  setup, using the installed native executable with --supervise, without an
+  Electron startup entry. A real sign-out/sign-in has **not** been performed.
+  Version 0.2.4 is being packaged for the startup-state correction; Windows
+  remains on physical AB13X and processing remains bypassed during this work.

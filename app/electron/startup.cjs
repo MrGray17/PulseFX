@@ -10,10 +10,20 @@ function removeLegacy(app,desktopPath) {
   for(const item of legacyItems(app,desktopPath))
     app.setLoginItemSettings({name:item.name,path:item.path,args:item.args,openAtLogin:false});
 }
+function nativeStartupEnabled(app, options) {
+  const settings = app.getLoginItemSettings(options);
+  // For our named native entry, Electron can report openAtLogin false while
+  // launchItems shows the enabled registration. Inspect the actual owned entry
+  // and its StartupApproved state; never count a different path/name/scope.
+  if (Array.isArray(settings.launchItems)) return settings.launchItems.some(item =>
+    item.name === options.name && item.scope === 'user' && item.enabled === true &&
+    item.path?.toLowerCase() === options.path.toLowerCase());
+  return settings.openAtLogin === true;
+}
 function migrateStartup(app,desktopPath,nativeOptions) {
   const old=legacyItems(app,desktopPath);
-  if(old.some(x=>x.enabled) && !app.getLoginItemSettings(nativeOptions).openAtLogin)
+  if(old.some(x=>x.enabled) && !nativeStartupEnabled(app,nativeOptions))
     app.setLoginItemSettings({...nativeOptions,openAtLogin:true});
   removeLegacy(app,desktopPath);
 }
-module.exports={legacyItems,removeLegacy,migrateStartup};
+module.exports={legacyItems,removeLegacy,migrateStartup,nativeStartupEnabled};

@@ -39,8 +39,9 @@ function request(endpoint, line, timeout=15000) {
   });
 }
 class BackgroundClient {
-  constructor(executable) {
+  constructor(executable, options={}) {
     this.executable=executable;
+    this.environment=options.env||process.env;
     this.endpointPromise=null;
     this.queue=Promise.resolve();
     this.closed=false;
@@ -48,7 +49,7 @@ class BackgroundClient {
   }
   async endpoint() {
     if(!this.endpointPromise) {
-      this.endpointPromise=execute(this.executable,['--endpoint'],{windowsHide:true,timeout:5000,maxBuffer:4096})
+      this.endpointPromise=execute(this.executable,['--endpoint'],{windowsHide:true,timeout:5000,maxBuffer:4096,env:this.environment})
         .then(({stdout})=>{
           const endpoint=stdout.trim();
           if(!/^\\\\\.\\pipe\\PulseFX\.engine\.v1\.S-\d+(?:-\d+)+\.\d+$/.test(endpoint))
@@ -59,7 +60,7 @@ class BackgroundClient {
     return this.endpointPromise;
   }
   launch() {
-    const child=spawn(this.executable,['--supervise'],{detached:true,windowsHide:true,stdio:'ignore'});
+    const child=spawn(this.executable,['--supervise'],{detached:true,windowsHide:true,stdio:'ignore',env:this.environment});
     child.on('error',()=>{}); // connection deadline reports startup failure
     child.unref();
   }

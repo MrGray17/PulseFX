@@ -20,7 +20,7 @@ const probe=path.join(root,'build/Release/pulsefx_wasapi_probe.exe');
   const run=fs.mkdtempSync(path.join(directory,'run-'));
   const env={...process.env,PULSEFX_AUDIO_HOST:host,PULSEFX_ENGINE_STATE_FILE:path.join(run,'engine.commands'),PULSEFX_DESKTOP_STATE_DIR:path.join(run,'desktop')};
   delete env.PULSEFX_EXTERNAL_SOURCE;delete env.ELECTRON_RUN_AS_NODE;
-  const client=new BackgroundClient(host);
+  const client=new BackgroundClient(host,{env});
   const endpoint=await client.endpoint();
   const send=(name,...args)=>request(endpoint,[name,...args.map(quote)].join(' '));
   let desktop;

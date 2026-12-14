@@ -379,6 +379,9 @@ export function AdaptiveTools({ selectedHeadphone, engineRestore, blocked }) {
             <div><small>LIMITER</small><strong>{Number(stats.limiterGainReductionDb ?? 0).toFixed(2)} dB</strong><span>current gain reduction</span></div>
             <div><small>HEADROOM GOVERNOR</small><strong>{Math.round(clamp(stats.headroomStress ?? 0, 0, 1, 0) * 100)}%</strong><span>Signature enrichment pressure</span></div>
             <div><small>MASTER TRANSITION</small><strong>{Math.round(clamp(stats.masterWetMix ?? 0, 0, 1, 0) * 100)}% wet</strong><span>latency-matched dry/wet ramp</span></div>
+            <div><small>INPUT SIGNAL</small><strong>{stats.drySignalRms == null ? '—' : `${(20 * Math.log10(Math.max(stats.drySignalRms, 1e-6))).toFixed(1)} dBFS`}</strong><span>latency-aligned input RMS</span></div>
+            <div><small>OUTPUT SIGNAL</small><strong>{stats.outputSignalRms == null ? '—' : `${(20 * Math.log10(Math.max(stats.outputSignalRms, 1e-6))).toFixed(1)} dBFS`}</strong><span>final DSP output RMS</span></div>
+            <div><small>PROCESSING DIFFERENCE</small><strong>{stats.enhancementDeltaRms == null ? '—' : `${(20 * Math.log10(Math.max(stats.enhancementDeltaRms, 1e-6))).toFixed(1)} dBFS`}</strong><span>output minus aligned input; not a quality score</span></div>
             <div><small>ROUTING</small><strong>{status?.routingActive ? 'Active' : 'Bypassed'}</strong><span>{status?.error || 'PulseFX Output route'}</span></div>
             <div><small>DROPOUTS</small><strong>{(stats.underruns ?? 0) + (stats.overruns ?? 0)}</strong><span>{stats.underruns ?? 0} under · {stats.overruns ?? 0} over</span></div>
             <div><small>ACTIVE POLICY</small><strong>{status?.controls?.content ?? 'general'}</strong><span>{status?.controls?.lowLatency ? 'interactive policy' : 'quality policy'} · {Math.round((status?.controls?.signatureStrength ?? 1) * 100)}%</span></div>

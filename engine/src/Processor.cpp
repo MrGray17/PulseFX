@@ -14,6 +14,7 @@ float safePrevious(float value, float neutral) noexcept {
 }
 
 void Processor::prepare(float sampleRate) noexcept {
+    drySignalRms_ = outputSignalRms_ = enhancementDeltaRms_ = 0.0f;
     const ProcessorParameters desired = parameters_;
     sampleRate_ = std::clamp(finiteOr(sampleRate, 48000.0f), 8000.0f, 384000.0f);
     headroomAttackCoeff_ = std::exp(-1.0f / (0.35f * sampleRate_));
@@ -168,6 +169,7 @@ void Processor::setParameters(const ProcessorParameters& parameters) noexcept {
 }
 
 void Processor::reset() noexcept {
+    drySignalRms_ = outputSignalRms_ = enhancementDeltaRms_ = 0.0f;
     preampGain_.reset(dbToLinear(parameters_.preampDb));
     masterWet_.reset(parameters_.bypass ? 0.0f : 1.0f);
     resetDryReferenceDelay();
@@ -222,6 +224,7 @@ std::size_t Processor::latencySamples() const noexcept {
 }
 
 void Processor::processInterleaved(float* samples, std::size_t frames, std::size_t channels) noexcept {
+    drySignalRms_ = outputSignalRms_ = enhancementDeltaRms_ = 0.0f;
     if (!samples || frames == 0 || channels < 2) return;
 
     // If the one-time dry-delay allocation failed under memory pressure, retain
@@ -233,6 +236,7 @@ void Processor::processInterleaved(float* samples, std::size_t frames, std::size
     // the stress envelope sample-by-sample for the next packet.
     const float enrichmentBlend = headroomEnhancementBlend();
     const std::size_t dryLatency = latencySamples();
+    double dryEnergy=0,outputEnergy=0,deltaEnergy=0;
 
     std::size_t offset = 0;
     while (offset < frames) {
@@ -308,10 +312,19 @@ void Processor::processInterleaved(float* samples, std::size_t frames, std::size
             const float dryRight = dryScratch_[frame * 2 + 1];
             leftOut = dryLeft + (left - dryLeft) * wet;
             rightOut = dryRight + (right - dryRight) * wet;
+            dryEnergy+=static_cast<double>(dryLeft)*dryLeft+static_cast<double>(dryRight)*dryRight;
+            outputEnergy+=static_cast<double>(leftOut)*leftOut+static_cast<double>(rightOut)*rightOut;
+            const double deltaLeft=static_cast<double>(leftOut)-dryLeft;
+            const double deltaRight=static_cast<double>(rightOut)-dryRight;
+            deltaEnergy+=deltaLeft*deltaLeft+deltaRight*deltaRight;
         }
 
         offset += count;
     }
+    const double count=static_cast<double>(frames)*2;
+    drySignalRms_=static_cast<float>(std::sqrt(dryEnergy/count));
+    outputSignalRms_=static_cast<float>(std::sqrt(outputEnergy/count));
+    enhancementDeltaRms_=static_cast<float>(std::sqrt(deltaEnergy/count));
 }
 
 } // namespace pulsefx

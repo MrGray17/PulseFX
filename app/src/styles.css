@@ -18,3 +18,5 @@
 @media(max-width:1010px){.titlebar .brand{min-width:130px}}
 
 .routing-card{margin-bottom:20px}.routing-card h2{margin:0}.routing-card label{display:flex;gap:10px;align-items:center;font-size:12px}.routing-card select{padding:10px;border-radius:9px;background:#12131a;color:#e5ddff;border:1px solid #393344}
+.bypass-banner{background:rgba(112,86,182,.12);border-color:rgba(155,125,235,.2);color:#c5b4ef}.control-mode-note{margin:0;padding:12px 20px;color:#bdb3d4;font-size:12px;border-bottom:1px solid rgba(155,125,235,.12)}
+.effect-chip{gap:0;padding:0 3px}.effect-select{flex:1;min-width:0;align-self:stretch;display:flex;align-items:center;justify-content:center;gap:6px;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;padding:4px}.effect-power{flex:none;display:grid;place-items:center;width:23px;height:27px;border:1px solid transparent;border-radius:7px;color:#727381;background:transparent;cursor:pointer}.effect-power.on{color:#b9a5ff;background:rgba(140,105,230,.12);border-color:rgba(140,105,230,.2)}.effect-power:hover{background:rgba(140,105,230,.22)}

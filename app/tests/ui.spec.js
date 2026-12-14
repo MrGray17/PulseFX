@@ -15,6 +15,7 @@ async function installDesktopMock(page, saved = {}) {
       async command(name, ...args) {
         push('command', { name, args });
         if (name === 'status') {
+          if (window.__pulsefxStatus) return window.__pulsefxStatus;
           return {
             type: 'status', ok: true, running: true, routingActive: true, error: '',
             sourceId: 'pulsefx-output', destinationId: 'speakers-1',
@@ -141,6 +142,24 @@ async function openReadyApp(page, pageErrors) {
   await expect(page.locator('.app-shell')).toBeVisible();
 }
 
+test('health distinguishes historical dropout counts from a recent interruption', async ({ page }) => {
+  await page.clock.install();
+  await openReadyApp(page, []);
+  const publish = async (count) => page.evaluate((under) => {
+    const status = {type:'status',ok:true,running:true,routingActive:true,error:'',enginePid:10,
+      stats:{underruns:under,overruns:0,streamGeneration:2}};
+    window.__pulsefxStatus = status;
+    window.__emitEvent(status);
+  }, count);
+  await publish(11);
+  await expect(page.locator('.health')).toHaveText('Engine live');
+  await publish(12);
+  await expect(page.locator('.health')).toHaveText('Dropout detected');
+  await page.clock.fastForward(11000);
+  await expect(page.locator('.health')).toHaveText('Engine live');
+  await expect(page.locator('.engine-footer')).toContainText('Underruns 12');
+});
+
 test('all primary controls, tabs and desktop bridge actions work', async ({ page }) => {
   const pageErrors = [];
   await openReadyApp(page, pageErrors);
@@ -157,7 +176,7 @@ test('all primary controls, tabs and desktop bridge actions work', async ({ page
   await page.getByLabel('Physical audio output').selectOption('headphones-1');
   await expectNativeCommand(page, 'output', (args) => args[0] === 'headphones-1');
 
-  await page.getByRole('button', { name: '3D Surround' }).click();
+  await page.getByRole('button', { name: 'Toggle 3D Surround' }).click();
   await expect(page.getByRole('heading', { name: '3D Surround' })).toBeVisible();
   await expectNativeCommand(page, 'surround', (args) => Number(args[0]) > 0);
   await setRange(page.getByLabel('3D Surround intensity'), 71);
@@ -245,36 +264,36 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
 
   // Default Spatial is on. Enabling Surround must disable it and every other
   // incompatible effect rather than allowing an unsupported combination.
-  await page.getByRole('button', { name: '3D Surround' }).click();
+  await page.getByRole('button', { name: 'Toggle 3D Surround' }).click();
   await expectNativeCommand(page, 'surround', (args) => Number(args[0]) > 0);
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) === 0);
 
-  await page.getByRole('button', { name: 'Ambience' }).click();
+  await page.getByRole('button', { name: 'Toggle Ambience' }).click();
   await expectNativeCommand(page, 'ambience', (args) => Number(args[0]) > 0);
   await expectNativeCommand(page, 'surround', (args) => Number(args[0]) === 0);
 
-  await page.getByRole('button', { name: 'Night Mode' }).click();
+  await page.getByRole('button', { name: 'Toggle Night Mode' }).click();
   await expectNativeCommand(page, 'night', (args) => args[0] === true);
-  await expect(page.getByRole('button', { name: 'Ambience' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Toggle Ambience' })).toHaveAttribute('aria-pressed', 'true');
   await setRange(page.getByLabel('Night Mode intensity'), 73);
   await expectNativeCommand(page, 'dynamics', (args) => Math.abs(Number(args[0]) - 0.73) < 0.001);
-  await page.getByRole('button', { name: '3D Surround' }).click();
-  await expect(page.getByRole('button', { name: 'Night Mode' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: 'Ambience' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Toggle 3D Surround' }).click();
+  await expect(page.getByRole('button', { name: 'Toggle Night Mode' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Toggle Ambience' })).toHaveAttribute('aria-pressed', 'false');
 
-  await page.getByRole('button', { name: 'Bass Boost' }).click();
+  await page.getByRole('button', { name: 'Toggle Bass Boost' }).click();
   await setRange(page.getByLabel('Bass Boost intensity'), 62);
   await expectNativeCommand(page, 'bass', (args) => Math.abs(Number(args[0]) - 0.62) < 0.001);
-  await page.getByRole('button', { name: 'Clarity' }).click();
+  await page.getByRole('button', { name: 'Toggle Clarity' }).click();
   await setRange(page.getByLabel('Clarity intensity'), 39);
   await expectNativeCommand(page, 'clarity', (args) => Math.abs(Number(args[0]) - 0.39) < 0.001);
 
-  await page.getByRole('button', { name: 'Fidelity' }).click();
+  await page.getByRole('button', { name: 'Toggle Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) === 0);
-  await page.getByRole('button', { name: 'Fidelity' }).click();
+  await page.getByRole('button', { name: 'Toggle Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) > 0);
 
-  await page.getByRole('button', { name: 'Spatial', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Spatial', exact: true }).click();
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) > 0);
 
   await page.getByRole('button', { name: 'Equalizer' }).click();
@@ -297,6 +316,21 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
   }
 
   expect(pageErrors).toEqual([]);
+});
+
+test('selecting an enabled effect preserves power and slider changes send once', async ({ page }) => {
+  await openReadyApp(page, []);
+  const power = page.getByRole('button', {name:'Toggle Fidelity',exact:true});
+  await expect(power).toHaveAttribute('aria-pressed','true');
+  const before = (await getCalls(page,'command')).length;
+  await page.getByRole('button', {name:'Fidelity',exact:true}).click();
+  await expect(power).toHaveAttribute('aria-pressed','true');
+  await setRange(page.getByLabel('Fidelity intensity'), 65);
+  const calls = (await getCalls(page,'command')).slice(before).filter(call=>call.name==='fidelity');
+  expect(calls.map(call=>call.args)).toEqual([[0.65]]);
+  await power.click();
+  await expect(power).toHaveAttribute('aria-pressed','false');
+  await expectNativeCommand(page,'fidelity',args=>args[0]===0);
 });
 
 test('player edge cases, output exclusion and health errors are handled', async ({ page }) => {

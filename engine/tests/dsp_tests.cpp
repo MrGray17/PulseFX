@@ -432,7 +432,42 @@ void testExtremeControlsNeverProduceNan() {
 }
 }
 
+void testSignalMetersTrackActualMasterOutput() {
+    // In-memory DSP only: this test never opens an audio device.
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        pulsefx::Processor processor;
+        processor.prepare(rate);
+        pulsefx::ProcessorParameters params{};
+        params.preampDb = -1.25f;
+        params.bass = 0.15f;
+        params.clarity = 0.27f;
+        params.fidelity = 0.35f;
+        params.surround = 0.39f;
+        processor.setParameters(params);
+        std::vector<float> input(480 * 2);
+        auto process = [&](int block) {
+            for (int i = 0; i < 480; ++i) {
+                const float phase = 2.0f * 3.14159265f * (block * 480 + i) / rate;
+                input[i*2] = 0.05f * std::sin(phase * 170.0f) + 0.02f * std::sin(phase * 3100.0f);
+                input[i*2+1] = 0.03f * std::sin(phase * 430.0f);
+            }
+            processor.processInterleaved(input.data(), 480, 2);
+        };
+        for (int block = 0; block < 100; ++block) process(block);
+        require(processor.drySignalRms() > 0.001f, "dry meter missed input");
+        require(processor.outputSignalRms() > 0.001f, "output meter missed processed signal");
+        require(processor.enhancementDeltaRms() > 0.0001f, "enhanced signal was identical to dry");
+        params.bypass = true;
+        processor.setParameters(params);
+        for (int block = 100; block < 200; ++block) process(block);
+        require(processor.enhancementDeltaRms() < 0.000001f, "bypass meter reported a processing difference");
+        processor.reset();
+        require(processor.outputSignalRms() == 0.0f, "reset retained stale signal meters");
+    }
+}
+
 int main() {
+    testSignalMetersTrackActualMasterOutput();
     testBypassIsLatencyAlignedTransparent();
     testRepeatedMasterTogglesStayLatencyAligned();
     testMasterBypassDoesNotChangeDeclaredLatency();

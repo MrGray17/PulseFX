@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, shell } = require('electron');
 const { BackgroundClient } = require('./backgroundClient.cjs');
 const { mergeEngineSettings } = require('./engineSettings.cjs');
-const {legacyItems,removeLegacy,migrateStartup}=require('./startup.cjs');
+const {legacyItems,removeLegacy,migrateStartup,nativeStartupEnabled}=require('./startup.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -43,7 +43,7 @@ function loginOptions() {
 }
 function loginState() {
   if(process.platform!=='win32'||!app.isPackaged) return {available:false,enabled:false};
-  return {available:true,enabled:app.getLoginItemSettings(loginOptions()).openAtLogin===true || legacyItems(app,process.execPath).some(x=>x.enabled)};
+  return {available:true,enabled:nativeStartupEnabled(app,loginOptions()) || legacyItems(app,process.execPath).some(x=>x.enabled)};
 }
 ipcMain.handle('pulsefx:login:get',()=>loginState());
 ipcMain.handle('pulsefx:login:set',(_event,enabled)=>{

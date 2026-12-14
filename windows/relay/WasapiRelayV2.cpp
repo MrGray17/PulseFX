@@ -296,6 +296,7 @@ struct WasapiRelay::Impl {
         CoTaskMemWaveFormat sourceFormat;
         UINT32 sourceBufferFrames = 0;
         UINT32 destinationBufferFrames = 0;
+        REFERENCE_TIME destinationPeriod = 100000;
         SourceFormatInfo sourceInfo{};
 
         HRESULT hr = CoCreateInstance(
@@ -344,6 +345,7 @@ struct WasapiRelay::Impl {
         if (SUCCEEDED(hr)) hr = destinationClient->SetEventHandle(renderEvent.get());
         if (SUCCEEDED(hr)) hr = destinationClient->GetService(IID_PPV_ARGS(renderClient.GetAddressOf()));
         if (SUCCEEDED(hr)) hr = destinationClient->GetBufferSize(&destinationBufferFrames);
+        if (SUCCEEDED(hr)) hr = destinationClient->GetDevicePeriod(&destinationPeriod, nullptr);
 
         ApoProcessorBridge bridge;
         if (SUCCEEDED(hr) && !bridge.prepare(
@@ -371,10 +373,18 @@ struct WasapiRelay::Impl {
         const std::size_t ringFrames = std::max<std::size_t>(
             static_cast<std::size_t>(sourceFormat.value->nSamplesPerSec / 2),
             std::max<std::size_t>(sourceBufferFrames, destinationBufferFrames) * 8);
+        // Buffer capacity includes the shared-mode converter's reserve. It is
+        // not the scheduling period (e.g. 2238 frames capacity vs 480 period).
         const std::size_t targetBufferedFrames = std::max<std::size_t>(
-            static_cast<std::size_t>(sourceFormat.value->nSamplesPerSec * 0.060),
-            static_cast<std::size_t>(destinationBufferFrames) * 4);
+            static_cast<std::size_t>(sourceFormat.value->nSamplesPerSec * 0.030),
+            static_cast<std::size_t>(sourceFormat.value->nSamplesPerSec *
+                (destinationPeriod / 10000000.0) * 3));
         StereoRingBuffer ring(ringFrames);
+        // Establish the chosen queue reserve immediately. Rate correction is
+        // for independent device clocks, not slowly manufacturing startup delay.
+        std::vector<float> initialReserve(targetBufferedFrames * 2, 0.0f);
+        ring.push(initialReserve.data(), targetBufferedFrames);
+        bufferedFrames.store(ring.sizeFrames(), std::memory_order_relaxed);
         std::vector<float> captureScratch(
             static_cast<std::size_t>(sourceBufferFrames) * sourceInfo.channels, 0.0f);
         std::vector<float> stereoScratch(static_cast<std::size_t>(sourceBufferFrames) * 2, 0.0f);
@@ -410,10 +420,15 @@ struct WasapiRelay::Impl {
             if (SUCCEEDED(serviceResult) && adjustment) {
                 ClockDriftController controller;
                 controller.prepare(nominalSampleRate, targetBufferedFrames);
+                auto previousCaptured = capturedFrames.load(std::memory_order_relaxed);
                 while (WaitForSingleObject(stopEvent, 200) == WAIT_TIMEOUT) {
+                    const auto captured = capturedFrames.load(std::memory_order_relaxed);
+                    const bool idle = captured == previousCaptured;
+                    previousCaptured = captured;
                     const auto buffered = static_cast<std::size_t>(
                         bufferedFrames.load(std::memory_order_relaxed));
-                    const float adjustedRate = controller.update(buffered);
+                    const float adjustedRate = idle || buffered == 0
+                        ? (controller.reset(), nominalSampleRate) : controller.update(buffered);
                     if (SUCCEEDED(adjustment->SetSampleRate(adjustedRate))) {
                         clockCorrectionPpm.store(controller.correctionPpm(), std::memory_order_relaxed);
                     }

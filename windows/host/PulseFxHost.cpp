@@ -857,7 +857,10 @@ private:
             << "\"internalLatencyMs\":" << (processorLatencyMs + bufferedLatencyMs) << ','
             << "\"limiterGainReductionDb\":" << telemetry.limiterGainReductionDb << ','
             << "\"headroomStress\":" << telemetry.headroomStress << ','
-            << "\"masterWetMix\":" << telemetry.masterWetMix
+            << "\"masterWetMix\":" << telemetry.masterWetMix << ','
+            << "\"drySignalRms\":" << telemetry.drySignalRms << ','
+            << "\"outputSignalRms\":" << telemetry.outputSignalRms << ','
+            << "\"enhancementDeltaRms\":" << telemetry.enhancementDeltaRms
             << "}}";
         return out.str();
     }
