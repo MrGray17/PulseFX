@@ -5,6 +5,7 @@
 #include "ContentIntent.h"
 #include "HeadphoneProfileCommand.h"
 #include "HostProtocol.h"
+#include "BackgroundHost.h"
 #include "../relay/WasapiRelay.h"
 #include "pulsefx/ScenePolicy.h"
 #include "pulsefx/SignatureControls.h"
@@ -125,6 +126,8 @@ public:
         relay_.stop();
     }
 
+    void setBackgroundMode() noexcept { backgroundMode_ = true; }
+
     bool shouldStop() const noexcept { return stopRequested_.load(std::memory_order_acquire); }
 
     std::string handle(const HostCommand& command) {
@@ -135,6 +138,7 @@ public:
         if (command.name == "devices") return devicesJsonLocked();
         if (command.name == "apps") return appsJsonLocked();
         if (command.name == "quit") {
+            if (backgroundMode_ && !safeToStopVirtualRelay()) return errorJson("Select a physical Windows playback device for all default audio roles before stopping PulseFX. Disable enhancement instead to keep audio flowing.");
             stopRequested_.store(true, std::memory_order_release);
             return ackJson("quit");
         }
@@ -748,6 +752,7 @@ private:
         std::ostringstream out;
         out << "{\"type\":\"status\",\"ok\":true"
             << ",\"running\":" << (relay_.running() ? "true" : "false")
+            << ",\"enginePid\":" << GetCurrentProcessId()
             << ",\"routingActive\":" << (routingActive ? "true" : "false")
             << ",\"sourceId\":" << quoted(utf8FromWide(sourceId_))
             << ",\"destinationId\":" << quoted(utf8FromWide(destinationId_))
@@ -859,6 +864,7 @@ private:
     std::wstring destinationId_{};
     std::wstring preferredDestinationId_{};
     std::string lastError_{};
+    bool backgroundMode_{false};
     std::atomic<bool> stopRequested_{false};
     std::thread watchdog_{};
 };
@@ -866,11 +872,27 @@ private:
 } // namespace
 } // namespace pulsefx::windows
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 
-    pulsefx::windows::PulseFxHost host;
+    using namespace pulsefx::windows;
+    for (int i=1;i<argc;++i) {
+        const std::wstring arg=argv[i];
+        constexpr wchar_t prefix[]=L"--external-source=";
+        if(arg.starts_with(prefix)) SetEnvironmentVariableW(L"PULSEFX_EXTERNAL_SOURCE",arg.substr(std::size(prefix)-1).c_str());
+    }
+    const std::wstring mode=argc>1?argv[1]:L"";
+    if(mode==L"--endpoint" || mode==L"--supervise" || mode==L"--daemon" || mode==L"--check-stopped") {
+        background::Security security;
+        if(!security.valid()) return 2;
+        if(mode==L"--endpoint") { std::cout << utf8FromWide(security.pipeName()) << std::endl; return 0; }
+        if(mode==L"--check-stopped") return background::engineStopped(security)?0:5;
+        if(mode==L"--supervise") return background::supervise(security);
+        PulseFxHost host; host.setBackgroundMode();
+        return background::serve(host,security);
+    }
+    PulseFxHost host;
     host.start();
     std::cout << host.handle(pulsefx::windows::parseHostCommand("status")) << std::endl;
 

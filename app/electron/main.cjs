@@ -1,15 +1,13 @@
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, shell } = require('electron');
-const { spawn } = require('node:child_process');
+const { BackgroundClient } = require('./backgroundClient.cjs');
+const { mergeEngineSettings } = require('./engineSettings.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
 const autoeq = require('./autoeq.cjs');
 const mediaLaunch = require('./mediaLaunch.cjs');
 const radio = require('./radio.cjs');
 const { validateNativeCommand } = require('./nativeCommandPolicy.cjs');
-const { HostControlJournal } = require('./hostControlJournal.cjs');
-const hostControls = new HostControlJournal();
 
 const audioExtensions = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.webm']);
 const defaultShortcuts = {
@@ -22,14 +20,9 @@ const quickState = { enabled: true, surround: false };
 
 let mainWindow = null;
 let tray = null;
-let hostProcess = null;
-let hostReadline = null;
-let hostStartup = null;
-let hostReady = null;
-let hostGeneration = 0;
-let restarting = null;
+let backgroundClient = null;
+let stoppingEngine = false;
 let appQuitting = false;
-const pending = [];
 const pendingQuickActions = [];
 
 // Opt-in startup keeps the explicitly selected virtual endpoint when the
@@ -37,9 +30,9 @@ const pendingQuickActions = [];
 const externalArg=process.argv.find(arg=>arg.startsWith('--pulsefx-external-source='));
 if (externalArg) process.env.PULSEFX_EXTERNAL_SOURCE=externalArg.slice('--pulsefx-external-source='.length);
 function loginOptions() {
-  const args=['--pulsefx-background'];
-  if(process.env.PULSEFX_EXTERNAL_SOURCE) args.push('--pulsefx-external-source='+process.env.PULSEFX_EXTERNAL_SOURCE);
-  return {path:process.execPath,args};
+  const args=['--supervise'];
+  if(process.env.PULSEFX_EXTERNAL_SOURCE) args.push('--external-source='+process.env.PULSEFX_EXTERNAL_SOURCE);
+  return {path:findHostExecutable(),args,name:'PulseFXAudioEngine'};
 }
 function loginState() {
   if(process.platform!=='win32'||!app.isPackaged) return {available:false,enabled:false};
@@ -82,7 +75,8 @@ function saveSettings(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('settings must be an object');
   }
-  const persisted = { ...value, shortcuts: normalizeShortcuts(value.shortcuts) };
+  const {engineRestored,engineUnavailable,...userSettings}=value;
+  const persisted = { ...userSettings, shortcuts: normalizeShortcuts(value.shortcuts) };
   const file = settingsPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp`;
@@ -105,38 +99,6 @@ function findHostExecutable() {
     path.resolve(__dirname, '../../../build/Release/pulsefx_audio_host.exe'),
   ];
   return candidates.find((candidate) => fs.existsSync(candidate)) || candidates[0];
-}
-
-function rejectPending(error) {
-  while (pending.length) {
-    const request = pending.shift();
-    clearTimeout(request.timer);
-    request.reject(error);
-  }
-}
-
-function rejectStartup(error) {
-  if (!hostStartup) return;
-  clearTimeout(hostStartup.timer);
-  const reject = hostStartup.reject;
-  hostStartup = null;
-  reject(error);
-}
-
-function invalidateHostProtocol(error) {
-  rejectStartup(error);
-  rejectPending(error);
-
-  const staleProcess = hostProcess;
-  hostProcess = null;
-  hostReady = null;
-  hostGeneration += 1;
-  hostReadline?.close();
-  hostReadline = null;
-
-  if (staleProcess && !staleProcess.killed) staleProcess.kill();
-  broadcast('pulsefx:host-state', { running: false, error: error.message });
-  scheduleRestart();
 }
 
 function broadcast(channel, payload) {
@@ -188,196 +150,43 @@ function updateQuickState(name, args) {
   refreshTrayMenu();
 }
 
-function scheduleRestart() {
-  if (appQuitting || restarting) return;
-  restarting = setTimeout(() => {
-    restarting = null;
-    startHost().catch((error) => {
-      broadcast('pulsefx:host-state', { running: false, error: error.message });
-      scheduleRestart();
-    });
-  }, 1000);
+function client() {
+  if (!backgroundClient) backgroundClient=new BackgroundClient(findHostExecutable());
+  return backgroundClient;
 }
-
 async function startHost() {
-  if (hostProcess && !hostProcess.killed) {
-    if (hostReady) await hostReady;
-    return;
+  const status=await commandNative('status');
+  broadcast('pulsefx:event',status);
+  broadcast('pulsefx:host-state',{running:true,error:''});
+}
+async function commandNative(name,args=[]) {
+  validateNativeCommand(name,args);
+  if(appQuitting||stoppingEngine)throw new Error('PulseFX controller is closing');
+  const result=await client().command(name,args);
+  updateQuickState(name,args);
+  if(name==='status') {
+    quickState.enabled=result.controls?.enabled??quickState.enabled;
+    quickState.surround=(result.controls?.surround??0)>0.001;
+    refreshTrayMenu();
   }
-
-  const executable = findHostExecutable();
-  if (!fs.existsSync(executable)) {
-    throw new Error(`PulseFX native host was not found: ${executable}`);
-  }
-
-  let startupResolve;
-  let startupReject;
-  const startupPromise = new Promise((resolve, reject) => {
-    startupResolve = resolve;
-    startupReject = reject;
+  return result;
+}
+async function stopBackgroundEngine() {
+  if(stoppingEngine||appQuitting)return;
+  const result=await dialog.showMessageBox(mainWindow??undefined,{
+    type:'warning',buttons:['Cancel','Stop engine and close'],defaultId:0,cancelId:0,
+    message:'Stop system-wide audio processing?',
+    detail:'First choose your physical playback device for all Windows default audio roles. To keep sound flowing, use the normal audio processing toggle instead.'
   });
-  const startupTimer = setTimeout(() => {
-    invalidateHostProtocol(new Error('PulseFX native host did not become ready in time'));
-  }, 5000);
-  hostStartup = { promise: startupPromise, resolve: startupResolve, reject: startupReject, timer: startupTimer };
-
-  const generation = ++hostGeneration;
-  const spawnedProcess = spawn(executable, [], {
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  hostProcess = spawnedProcess;
-
-  spawnedProcess.stdin.setDefaultEncoding('utf8');
-  const spawnedReadline = readline.createInterface({ input: spawnedProcess.stdout });
-  hostReadline = spawnedReadline;
-  spawnedReadline.on('line', (line) => {
-    if (hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      broadcast('pulsefx:host-log', { stream: 'stdout', message: line });
-      return;
-    }
-
-    if (hostStartup && message?.type === 'status') {
-      clearTimeout(hostStartup.timer);
-      const resolve = hostStartup.resolve;
-      hostStartup = null;
-      broadcast('pulsefx:event', message);
-      resolve();
-      return;
-    }
-
-    if (pending.length) {
-      const request = pending.shift();
-      clearTimeout(request.timer);
-      if (message && message.ok === false) request.reject(new Error(message.error || 'native host command failed'));
-      else {
-        if (request.record && message?.ok === true) hostControls.remember(request.name, request.args);
-        updateQuickState(request.name, request.args);
-        request.resolve(message);
-      }
-    } else {
-      broadcast('pulsefx:event', message);
-    }
-  });
-
-  spawnedProcess.stdin.on('error', (error) => {
-    if (appQuitting || hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-    invalidateHostProtocol(error);
-  });
-
-  spawnedProcess.stderr.on('data', (chunk) => {
-    if (hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-    broadcast('pulsefx:host-log', { stream: 'stderr', message: chunk.toString('utf8') });
-  });
-
-  spawnedProcess.once('error', (error) => {
-    if (hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-    // Spawn failures do not necessarily emit exit. Invalidate the generation
-    // immediately so subsequent commands cannot reuse a dead process handle.
-    invalidateHostProtocol(error);
-  });
-
-  spawnedProcess.once('exit', (code, signal) => {
-    spawnedReadline.close();
-    if (hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-
-    const error = new Error(`PulseFX native host exited (${code ?? signal ?? 'unknown'})`);
-    rejectStartup(error);
-    rejectPending(error);
-    if (hostReadline === spawnedReadline) hostReadline = null;
-    hostProcess = null;
-    hostReady = null;
-    broadcast('pulsefx:host-state', { running: false, error: error.message });
-    scheduleRestart();
-  });
-
-  // The host's initial status only proves its protocol is responsive. Restore
-  // acknowledged controls before admitting fresh renderer commands; otherwise
-  // crash recovery silently resets the sound and can change master bypass.
-  const ready = startupPromise.then(async () => {
-    for (const { name, args } of hostControls.snapshot()) {
-      if (hostProcess !== spawnedProcess || hostGeneration !== generation || appQuitting) {
-        throw new Error('PulseFX native host changed during control recovery');
-      }
-      try {
-        await sendNative(name, args, false);
-      } catch (error) {
-        // An unplugged preferred sink must not prevent recovery on another
-        // available output. Keep its journal entry for a later restart.
-        if (name === 'output' && error.message === 'requested physical output is unavailable') {
-          broadcast('pulsefx:host-log', { stream: 'stderr', message: error.message });
-          continue;
-        }
-        throw error;
-      }
-    }
-    if (hostProcess !== spawnedProcess || hostGeneration !== generation || appQuitting) {
-      throw new Error('PulseFX native host changed during startup');
-    }
-    broadcast('pulsefx:host-state', { running: true, error: '' });
-  });
-  hostReady = ready;
+  if(result.response!==1)return;
+  stoppingEngine=true;
   try {
-    await ready;
-  } catch (error) {
-    if (!appQuitting && hostProcess === spawnedProcess && hostGeneration === generation) invalidateHostProtocol(error);
-    throw error;
-  } finally {
-    if (hostReady === ready) hostReady = null;
+    await client().command('quit');
+    app.quit();
+  }catch(error){
+    stoppingEngine=false;
+    await dialog.showMessageBox(mainWindow??undefined,{type:'error',message:'Engine was not stopped',detail:error.message});
   }
-}
-
-function quoteHostArg(value) {
-  const text = String(value);
-  return `"${text
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-    .replaceAll('\t', '\\t')}"`;
-}
-
-async function commandNative(name, args = []) {
-  validateNativeCommand(name, args);
-
-  await startHost();
-  return sendNative(name, args, true);
-}
-
-function sendNative(name, args, record) {
-  if (!hostProcess?.stdin?.writable) throw new Error('PulseFX native host is unavailable');
-  const line = [name, ...args.map(quoteHostArg)].join(' ');
-  const commandProcess = hostProcess;
-  const commandGeneration = hostGeneration;
-
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (hostProcess === commandProcess && hostGeneration === commandGeneration) {
-        invalidateHostProtocol(new Error(`native host timed out handling ${name}`));
-      } else {
-        const index = pending.findIndex((entry) => entry.resolve === resolve);
-        if (index >= 0) pending.splice(index, 1);
-        reject(new Error(`native host generation changed while handling ${name}`));
-      }
-    }, 4000);
-    pending.push({ name, args, resolve, reject, timer, generation: commandGeneration, record });
-    commandProcess.stdin.write(`${line}\n`, 'utf8', (error) => {
-      if (!error) return;
-      if (hostProcess === commandProcess && hostGeneration === commandGeneration) {
-        invalidateHostProtocol(error);
-        return;
-      }
-      const index = pending.findIndex((entry) => entry.resolve === resolve);
-      if (index >= 0) pending.splice(index, 1);
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
 }
 
 function quickToggleProcessing() {
@@ -435,7 +244,8 @@ function trayTemplate() {
     { label: 'Audio Player', click: () => showWindow('player') },
     { label: 'Internet Radio', click: () => showWindow('radio') },
     { type: 'separator' },
-    { label: 'Quit PulseFX', click: () => app.quit() },
+    { label: 'Close interface (keep audio running)', click: () => app.quit() },
+    { label: 'Stop background engine and close', click: () => stopBackgroundEngine() },
   ];
 }
 
@@ -482,14 +292,29 @@ function createWindow(startHidden = false) {
   }
   createdWindow.on('closed', () => {
     if (mainWindow === createdWindow) mainWindow = null;
+    if (!appQuitting) app.quit();
   });
 }
 
 ipcMain.handle('pulsefx:command', (_event, request) => {
   if (!request || typeof request.name !== 'string') throw new Error('invalid command request');
+  if(request.name==='quit'||request.name==='daemon_state')throw new Error('Internal engine command');
   return commandNative(request.name, request.args || []);
 });
-ipcMain.handle('pulsefx:settings:load', () => ({ ...loadSettings(), shortcuts: normalizeShortcuts(loadSettings().shortcuts) }));
+ipcMain.handle('pulsefx:settings:load', async () => {
+  const saved=loadSettings();
+  const settings={...saved,shortcuts:normalizeShortcuts(saved.shortcuts)};
+  try {
+    const journal=await client().command('daemon_state');
+    const status=await client().command('status');
+    return mergeEngineSettings(settings,journal.commands,status);
+  }catch(error){
+    broadcast('pulsefx:host-state',{running:false,error:error.message});
+    // Do not overwrite a potentially running engine if its state cannot be read.
+    return {...settings,engineUnavailable:true};
+  }
+});
+ipcMain.handle('pulsefx:engine:stop',()=>stopBackgroundEngine());
 ipcMain.handle('pulsefx:settings:save', (_event, value) => saveSettings(value));
 ipcMain.handle('pulsefx:autoeq:list', async () => ({
   revision: autoeq.REVISION,
@@ -576,23 +401,19 @@ if (!gotSingleInstanceLock) {
     registerShortcuts(loadSettings().shortcuts);
     try { await startHost(); } catch (error) {
       broadcast('pulsefx:host-state', { running: false, error: error.message });
-      scheduleRestart();
     }
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 
   app.on('window-all-closed', () => {
-    // Keep the system-wide engine and Quick Controls alive in the tray.
+    // The independent engine survives a complete Electron exit.
+    app.quit();
   });
 
   app.on('before-quit', () => {
     appQuitting = true;
     globalShortcut.unregisterAll();
-    if (restarting) clearTimeout(restarting);
-    rejectStartup(new Error('PulseFX is shutting down'));
-    rejectPending(new Error('PulseFX is shutting down'));
-    if (hostProcess?.stdin?.writable) hostProcess.stdin.write('quit\n');
-    hostProcess?.kill();
+    backgroundClient?.close();
     tray?.destroy();
     tray = null;
   });

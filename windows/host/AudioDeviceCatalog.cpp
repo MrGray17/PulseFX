@@ -123,6 +123,25 @@ std::wstring defaultRenderDeviceId() {
     return {};
 }
 
+bool safeToStopVirtualRelay() {
+    ScopedComInit com;
+    if (!com.usable()) return false;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+        IID_PPV_ARGS(enumerator.GetAddressOf())))) return false;
+    const auto devices=enumerateRenderDevices();
+    for (const auto role : {eConsole,eMultimedia,eCommunications}) {
+        ComPtr<IMMDevice> endpoint;
+        const HRESULT hr=enumerator->GetDefaultAudioEndpoint(eRender,role,endpoint.GetAddressOf());
+        if (hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) continue;
+        if (FAILED(hr)) return false;
+        const auto id=deviceId(endpoint.Get());
+        const auto found=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.id==id;});
+        if(found==devices.end() || found->isPulseFx) return false;
+    }
+    return true;
+}
+
 std::wstring findPulseFxOutputId() {
     return selectSource(enumerateRenderDevices(), hasConfiguredExternalSource());
 }

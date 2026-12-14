@@ -89,7 +89,7 @@ if(PULSEFX_BUILD_WASAPI_RELAY)
     windows/host/AudioSessionMixer.cpp
   )
   target_include_directories(pulsefx_audio_host PRIVATE windows/host windows/relay windows/apo)
-  target_link_libraries(pulsefx_audio_host PRIVATE pulsefx_wasapi_relay pulsefx_host_protocol ole32 uuid)
+  target_link_libraries(pulsefx_audio_host PRIVATE pulsefx_wasapi_relay pulsefx_host_protocol ole32 uuid advapi32 shell32)
   target_compile_definitions(pulsefx_audio_host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
   add_executable(pulsefx_device_setup windows/driver/PulseFxDeviceSetup.cpp)

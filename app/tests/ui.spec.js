@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-async function installDesktopMock(page) {
-  await page.addInitScript(() => {
+async function installDesktopMock(page, saved = {}) {
+  await page.addInitScript((initialSettings) => {
     const calls = [];
     const listeners = { event: [], host: [], quick: [] };
     const push = (kind, payload = {}) => { calls.push({ kind, ...payload }); };
@@ -48,7 +48,7 @@ async function installDesktopMock(page) {
       },
       async loadSettings() {
         push('loadSettings');
-        return {};
+        return initialSettings;
       },
       async saveSettings(settings) {
         push('saveSettings', { settings });
@@ -108,7 +108,7 @@ async function installDesktopMock(page) {
       this.__pulsefxPaused = true;
       this.dispatchEvent(new Event('pause'));
     };
-  });
+  }, saved);
 }
 
 async function setRange(locator, value) {
@@ -441,7 +441,17 @@ test('tray sound actions cannot race a profile headphone transaction', async ({p
   await page.evaluate(() => window.__finishProfile());
   await expect(page.getByText('Loaded Studio')).toBeVisible();
   await page.evaluate(() => window.__emitQuickAction({action:'preset',preset:'Deep'}));
-  await expect(page.getByRole('heading',{name:'Equalizer',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'31-band equalizer',exact:true})).toBeVisible();
   await expectNativeCommand(page,'eq',args=>Number(args[0])===0 && Number(args[1])===5);
   expect(errors).toEqual([]);
+});
+
+test('reconnecting to a restored engine does not resend a stale startup profile', async ({page})=>{
+  await installDesktopMock(page,{engineRestored:true,mode:'manual',enabled:false,preamp:2.5,preset:'Custom',eq:Array(31).fill(0)});
+  await page.goto('/');
+  await expect(page.locator('button.master')).toContainText('Off');
+  await expect(page.getByRole('button',{name:'Manual mode'})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=> (await getCalls(page,'command')).some(x=>x.name==='status')).toBe(true);
+  const calls=await getCalls(page,'command');
+  expect(calls.every(x=>['status','devices','apps'].includes(x.name))).toBe(true);
 });

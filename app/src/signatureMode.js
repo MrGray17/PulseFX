@@ -59,7 +59,7 @@ export class ProcessingModeCoordinator {
 
   restore(settings) {
     this.setMode(resolveProcessingMode(settings));
-    this.startupSync = true;
+    this.startupSync = !settings?.engineRestored && !settings?.engineUnavailable;
     return applyFirstRunSignatureDefaults(settings, this.mode);
   }
 

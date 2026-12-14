@@ -13,6 +13,7 @@ namespace pulsefx::windows {
 
 std::vector<AudioDeviceInfo> enumerateRenderDevices();
 std::wstring defaultRenderDeviceId();
+bool safeToStopVirtualRelay();
 std::wstring findPulseFxOutputId();
 bool hasConfiguredExternalSource();
 std::wstring choosePhysicalOutputId(const std::wstring& preferredId = {});
