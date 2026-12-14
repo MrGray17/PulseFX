@@ -245,9 +245,9 @@ async function startHost() {
 
   spawnedProcess.once('error', (error) => {
     if (hostProcess !== spawnedProcess || hostGeneration !== generation) return;
-    rejectStartup(error);
-    rejectPending(error);
-    broadcast('pulsefx:host-state', { running: false, error: error.message });
+    // Spawn failures do not necessarily emit exit. Invalidate the generation
+    // immediately so subsequent commands cannot reuse a dead process handle.
+    invalidateHostProtocol(error);
   });
 
   spawnedProcess.once('exit', (code, signal) => {

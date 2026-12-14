@@ -56,7 +56,25 @@ bool containsCaseInsensitive(std::wstring value, std::wstring needle) {
     return value.find(needle) != std::wstring::npos;
 }
 
+// Read once at process startup/first enumeration. An external source is
+// explicitly configured by exact friendly name, never guessed from a device.
+const std::wstring& externalSourceName() {
+    static const std::wstring name = [] {
+        constexpr wchar_t variable[] = L"PULSEFX_EXTERNAL_SOURCE";
+        const DWORD size = GetEnvironmentVariableW(variable, nullptr, 0);
+        if (size == 0) return std::wstring{};
+        std::wstring value(size, L'\0');
+        const DWORD copied = GetEnvironmentVariableW(variable, value.data(), size);
+        if (copied == 0 || copied >= size) return std::wstring{};
+        value.resize(copied);
+        return value;
+    }();
+    return name;
+}
+
 } // namespace
+
+bool hasConfiguredExternalSource() { return !externalSourceName().empty(); }
 
 std::vector<AudioDeviceInfo> enumerateRenderDevices() {
     ScopedComInit com;
@@ -90,6 +108,9 @@ std::vector<AudioDeviceInfo> enumerateRenderDevices() {
         info.isDefault = !defaultId.empty() && info.id == defaultId;
         info.isPulseFx = containsCaseInsensitive(info.name, L"pulsefx") ||
             containsCaseInsensitive(info.id, L"pulsefxvirtualaudio");
+        info.isExternalSource = hasConfiguredExternalSource() && info.name == externalSourceName();
+        // Existing controller clients exclude all source endpoints from sinks.
+        info.isPulseFx = info.isPulseFx || info.isExternalSource;
         if (!info.id.empty()) result.push_back(std::move(info));
     }
     return result;
@@ -103,26 +124,11 @@ std::wstring defaultRenderDeviceId() {
 }
 
 std::wstring findPulseFxOutputId() {
-    for (const auto& device : enumerateRenderDevices()) {
-        if (device.isPulseFx) return device.id;
-    }
-    return {};
+    return selectSource(enumerateRenderDevices(), hasConfiguredExternalSource());
 }
 
 std::wstring choosePhysicalOutputId(const std::wstring& preferredId) {
-    const auto devices = enumerateRenderDevices();
-    if (!preferredId.empty()) {
-        for (const auto& device : devices) {
-            if (!device.isPulseFx && device.id == preferredId) return device.id;
-        }
-    }
-    for (const auto& device : devices) {
-        if (!device.isPulseFx && device.isDefault) return device.id;
-    }
-    for (const auto& device : devices) {
-        if (!device.isPulseFx) return device.id;
-    }
-    return {};
+    return selectPhysicalOutput(enumerateRenderDevices(), preferredId);
 }
 
 float endpointVolumeScalar(const std::wstring& requestedDeviceId, float fallback) noexcept {

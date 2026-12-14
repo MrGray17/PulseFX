@@ -2,22 +2,19 @@
 
 #ifdef _WIN32
 
+#include "AudioRouting.h"
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace pulsefx::windows {
 
-struct AudioDeviceInfo {
-    std::wstring id;
-    std::wstring name;
-    bool isDefault{false};
-    bool isPulseFx{false};
-};
+
 
 std::vector<AudioDeviceInfo> enumerateRenderDevices();
 std::wstring defaultRenderDeviceId();
 std::wstring findPulseFxOutputId();
+bool hasConfiguredExternalSource();
 std::wstring choosePhysicalOutputId(const std::wstring& preferredId = {});
 float endpointVolumeScalar(const std::wstring& deviceId, float fallback = 0.5f) noexcept;
 // Returns the endpoint's current shared-mode mix sample rate, or 0 when the

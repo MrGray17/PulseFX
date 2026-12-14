@@ -206,7 +206,9 @@ private:
             sourceId_.clear();
             destinationId_.clear();
             clearSpatialPublicationLocked();
-            lastError_ = "PulseFX Output is not installed or active";
+            lastError_ = hasConfiguredExternalSource()
+                ? "Configured external virtual endpoint is missing or ambiguous; check PULSEFX_EXTERNAL_SOURCE"
+                : "PulseFX Output is not installed, active, or uniquely identifiable";
             return false;
         }
 
@@ -463,7 +465,7 @@ private:
         const bool routingActive = !sourceId_.empty() && defaultRenderDeviceId() == sourceId_;
         std::string effectiveError = lastError_;
         if (effectiveError.empty() && relay_.running() && !routingActive) {
-            effectiveError = "PulseFX Output is not the Windows default playback device; system audio may bypass processing";
+            effectiveError = "The configured virtual endpoint is not the Windows default playback device; system audio may bypass processing";
         }
 
         std::ostringstream out;

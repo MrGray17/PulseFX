@@ -141,6 +141,14 @@ The Electron controller stays outside the realtime audio path. Control snapshots
 - [x] Objective probe/capture characterization and A/B analysis tooling
 - [x] Architecture-matched packaged-host/helper/driver verification
 
+## Personal-use portable route (experimental)
+
+If you already have a trusted, signed virtual playback endpoint installed, the
+portable user-mode package can use that endpoint instead of installing the
+unsigned PulseFX kernel driver. See [portable Windows setup](docs/PORTABLE_WINDOWS.md).
+This path still requires physical loopback and listening validation; it is not
+a driverless or validated public release.
+
 ## What is still required before calling it a validated release
 
 These are **external proof gates**, not excuses to weaken the implementation or Windows security.
