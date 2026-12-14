@@ -117,6 +117,9 @@ endif()
 if(PULSEFX_BUILD_TESTS)
   enable_testing()
 
+  add_executable(pulsefx_audio_routing_tests windows/host/audio_routing_tests.cpp)
+  add_test(NAME pulsefx_audio_routing_tests COMMAND pulsefx_audio_routing_tests)
+
   add_executable(pulsefx_dsp_tests engine/tests/dsp_tests.cpp)
   target_link_libraries(pulsefx_dsp_tests PRIVATE pulsefx_dsp)
   if(MSVC)

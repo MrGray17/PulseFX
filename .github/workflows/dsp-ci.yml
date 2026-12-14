@@ -204,6 +204,30 @@ jobs:
           if (-not $driver) { throw 'Packaged virtual audio driver is missing.' }
           if (-not $installer) { throw 'Architecture-specific PulseFX installer was not produced.' }
           Write-Host "Validated installer: $($installer.FullName)"
+      - name: Create portable user-mode package (no kernel driver)
+        shell: pwsh
+        run: |
+          $nativeHost = Get-ChildItem -Path 'app/release' -Recurse -Filter 'pulsefx_audio_host.exe' |
+            Where-Object { $_.FullName -match '[\\/]resources[\\/]native[\\/]' } |
+            Select-Object -First 1
+          if (-not $nativeHost) { throw 'Portable native host is missing.' }
+          $unpacked = $nativeHost.Directory.Parent.Parent.FullName
+          if (-not (Test-Path (Join-Path $unpacked 'PulseFX.exe'))) { throw 'Unpacked desktop executable is missing.' }
+          $stage = Join-Path $env:RUNNER_TEMP 'pulsefx-portable-${{ matrix.arch }}'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -Path (Join-Path $unpacked '*') -Destination $stage -Recurse -Force
+          Remove-Item -LiteralPath (Join-Path $stage 'resources/driver') -Recurse -Force
+          Remove-Item -LiteralPath (Join-Path $stage 'resources/native/pulsefx_device_setup.exe') -Force
+          Copy-Item -LiteralPath 'docs/PORTABLE_WINDOWS.md' -Destination (Join-Path $stage 'PORTABLE_WINDOWS.md')
+          Copy-Item -LiteralPath 'docs/WINDOWS_VALIDATION.md' -Destination (Join-Path $stage 'WINDOWS_VALIDATION.md')
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath 'app/release/PulseFX-Portable-${{ matrix.arch }}.zip' -Force
+      - name: Upload portable user-mode package
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulsefx-portable-${{ matrix.arch }}
+          path: app/release/PulseFX-Portable-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:

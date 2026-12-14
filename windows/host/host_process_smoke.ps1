@@ -80,3 +80,23 @@ if ($messages[8].command -ne 'quit') {
 }
 
 Write-Host 'PulseFX native host process smoke test passed, including Signature/Manual transitions.'
+
+# A missing explicitly configured external endpoint must never fall back to
+# the physical default or an installed PulseFX native endpoint.
+$previousExternal = $env:PULSEFX_EXTERNAL_SOURCE
+try {
+    $env:PULSEFX_EXTERNAL_SOURCE = "PulseFX CI missing endpoint $([guid]::NewGuid())"
+    $missingLines = @('status', 'quit' | & $HostPath)
+    if ($LASTEXITCODE -ne 0 -or $missingLines.Count -ne 3) {
+        throw 'External endpoint smoke test did not complete normally.'
+    }
+    $missing = $missingLines[0] | ConvertFrom-Json
+    if ($missing.running -ne $false -or $missing.sourceId -ne '' -or
+        $missing.routingActive -ne $false -or
+        -not $missing.error.Contains('external virtual endpoint')) {
+        throw "Missing external endpoint did not fail closed: $($missingLines[0])"
+    }
+} finally {
+    $env:PULSEFX_EXTERNAL_SOURCE = $previousExternal
+}
+Write-Host 'PulseFX explicit missing external endpoint smoke test passed.'
