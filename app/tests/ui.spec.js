@@ -274,7 +274,7 @@ test('every enhancement mode, preset and EQ band remains wired', async ({ page }
   await page.getByRole('button', { name: 'Fidelity' }).click();
   await expectNativeCommand(page, 'fidelity', (args) => Number(args[0]) > 0);
 
-  await page.getByRole('button', { name: 'Spatial' }).click();
+  await page.getByRole('button', { name: 'Spatial', exact: true }).click();
   await expectNativeCommand(page, 'spatial', (args) => Number(args[0]) > 0);
 
   await page.getByRole('button', { name: 'Equalizer' }).click();
