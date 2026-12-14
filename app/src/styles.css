@@ -16,3 +16,5 @@
 :focus-visible{outline:2px solid #aa91ff;outline-offset:3px}
 @media(max-width:1180px){.titlebar .brand{min-width:150px}.header-tools{gap:8px}}
 @media(max-width:1010px){.titlebar .brand{min-width:130px}}
+
+.routing-card{margin-bottom:20px}.routing-card h2{margin:0}.routing-card label{display:flex;gap:10px;align-items:center;font-size:12px}.routing-card select{padding:10px;border-radius:9px;background:#12131a;color:#e5ddff;border:1px solid #393344}

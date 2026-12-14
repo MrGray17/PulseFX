@@ -18,12 +18,15 @@ int main() {
     remember("signature_strength 0.8");
     remember("content music");
     remember("content_intent auto");
+    remember("source native");
+    remember("headphone_profile_named catalog/model Model revision -4 1 PK 1000 1 -2");
+    remember("engine_ready 1");
     remember("mode signature");
     require(journal.persist(), "journal write failed");
     bg::Journal restored(path);
     std::vector<std::string> commands;
     restored.restore([&](const auto& c) { commands.push_back(c.name); return "{\"ok\":true}"; });
-    require(commands.size() == 133, "full scene/calibration state did not restore");
+    require(commands.size() == 136, "full scene/calibration state did not restore");
     require(restored.snapshot() == journal.snapshot(), "persisted journal changed order or values");
     require(commands.back() == "mode", "mode ordering was lost");
     remember("scene_remove APP0.EXE");

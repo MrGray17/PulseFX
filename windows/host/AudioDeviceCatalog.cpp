@@ -56,10 +56,10 @@ bool containsCaseInsensitive(std::wstring value, std::wstring needle) {
     return value.find(needle) != std::wstring::npos;
 }
 
-// Read once at process startup/first enumeration. An external source is
-// explicitly configured by exact friendly name, never guessed from a device.
-const std::wstring& externalSourceName() {
-    static const std::wstring name = [] {
+// Environment provides a legacy initial value. The serialized host control
+// thread can subsequently apply the persisted explicit source selection.
+std::wstring& externalSourceName() {
+    static std::wstring name = [] {
         constexpr wchar_t variable[] = L"PULSEFX_EXTERNAL_SOURCE";
         const DWORD size = GetEnvironmentVariableW(variable, nullptr, 0);
         if (size == 0) return std::wstring{};
@@ -75,6 +75,8 @@ const std::wstring& externalSourceName() {
 } // namespace
 
 bool hasConfiguredExternalSource() { return !externalSourceName().empty(); }
+std::wstring configuredExternalSourceName() { return externalSourceName(); }
+void configureExternalSourceName(const std::wstring& name) { externalSourceName()=name; }
 
 std::vector<AudioDeviceInfo> enumerateRenderDevices() {
     ScopedComInit com;
@@ -90,6 +92,10 @@ std::vector<AudioDeviceInfo> enumerateRenderDevices() {
     if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, defaultDevice.GetAddressOf()))) {
         defaultId = deviceId(defaultDevice.Get());
     }
+    ComPtr<IMMDevice> console,communications;
+    std::wstring consoleId,communicationsId;
+    if(SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender,eConsole,&console))) consoleId=deviceId(console.Get());
+    if(SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender,eCommunications,&communications))) communicationsId=deviceId(communications.Get());
 
     ComPtr<IMMDeviceCollection> collection;
     if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, collection.GetAddressOf()))) return {};
@@ -106,9 +112,14 @@ std::vector<AudioDeviceInfo> enumerateRenderDevices() {
         info.id = deviceId(device.Get());
         info.name = deviceName(device.Get());
         info.isDefault = !defaultId.empty() && info.id == defaultId;
+        info.isConsoleDefault = info.id == consoleId;
+        info.isCommunicationsDefault = info.id == communicationsId;
         info.isPulseFx = containsCaseInsensitive(info.name, L"pulsefx") ||
             containsCaseInsensitive(info.id, L"pulsefxvirtualaudio");
         info.isExternalSource = hasConfiguredExternalSource() && info.name == externalSourceName();
+        // Both playback variants from the installed signed VB-CABLE package
+        // are silent transports, including the unused 16-channel sibling.
+        info.isVirtualTransport = containsCaseInsensitive(info.name, L"VB-Audio Virtual Cable");
         // Existing controller clients exclude all source endpoints from sinks.
         info.isPulseFx = info.isPulseFx || info.isExternalSource;
         if (!info.id.empty()) result.push_back(std::move(info));
@@ -137,7 +148,7 @@ bool safeToStopVirtualRelay() {
         if (FAILED(hr)) return false;
         const auto id=deviceId(endpoint.Get());
         const auto found=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.id==id;});
-        if(found==devices.end() || found->isPulseFx) return false;
+        if(found==devices.end() || found->isPulseFx || found->isVirtualTransport) return false;
     }
     return true;
 }
@@ -146,8 +157,8 @@ std::wstring findPulseFxOutputId() {
     return selectSource(enumerateRenderDevices(), hasConfiguredExternalSource());
 }
 
-std::wstring choosePhysicalOutputId(const std::wstring& preferredId) {
-    return selectPhysicalOutput(enumerateRenderDevices(), preferredId);
+std::wstring choosePhysicalOutputId(const std::wstring& preferredId, const std::wstring& fallbackId) {
+    return selectPhysicalOutput(enumerateRenderDevices(), preferredId, fallbackId);
 }
 
 float endpointVolumeScalar(const std::wstring& requestedDeviceId, float fallback) noexcept {

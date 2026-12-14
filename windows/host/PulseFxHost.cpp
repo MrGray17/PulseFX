@@ -138,12 +138,17 @@ public:
         if (command.name == "status") return statusJsonLocked();
         if (command.name == "devices") return devicesJsonLocked();
         if (command.name == "apps") return appsJsonLocked();
+        if (command.name == "engine_ready") {
+            if (command.args.size()!=1 || command.args[0]!="1") return errorJson("invalid initialization marker");
+            return ackJson("engine_ready");
+        }
         if (command.name == "quit") {
             if (backgroundMode_ && !safeToStopVirtualRelay()) return errorJson("Select a physical Windows playback device for all default audio roles before stopping PulseFX. Disable enhancement instead to keep audio flowing.");
             stopRequested_.store(true, std::memory_order_release);
             return ackJson("quit");
         }
         if (command.name == "mode") return handleModeLocked(command);
+        if (command.name == "source") return handleSourceLocked(command);
         if (command.name == "speaker_gains") return handleSpeakerGainsLocked(command);
         if (command.name == "content_intent") return handleContentIntentLocked(command);
         if (command.name == "interactive") return handleInteractiveLocked(command);
@@ -160,7 +165,7 @@ public:
         if (command.name == "enabled") return handleBoolControlLocked(command, "enabled");
         if (command.name == "night") return handleBoolControlLocked(command, "night");
         if (command.name == "headphone_enable") return handleBoolControlLocked(command, "headphone_enable");
-        if (command.name == "headphone_profile") return handleHeadphoneProfileLocked(command);
+        if (command.name == "headphone_profile" || command.name == "headphone_profile_named") return handleHeadphoneProfileLocked(command);
         if (command.name == "preamp" || command.name == "bass" || command.name == "clarity" ||
             command.name == "fidelity" || command.name == "spatial" || command.name == "surround" ||
             command.name == "ambience" || command.name == "dynamics" || command.name == "pitch") {
@@ -317,11 +322,7 @@ private:
             return false;
         }
 
-        std::wstring routingPreference = preferredDestinationId_;
-        if (routingPreference.empty() && !destinationId_.empty() && defaultRenderDeviceId() == nextSource) {
-            routingPreference = destinationId_;
-        }
-        const std::wstring nextDestination = choosePhysicalOutputId(routingPreference);
+        const std::wstring nextDestination = choosePhysicalOutputId(preferredDestinationId_, destinationId_);
         if (nextDestination.empty() || nextDestination == nextSource) {
             relay_.stop();
             sourceId_ = nextSource;
@@ -569,6 +570,23 @@ private:
         return ackJson("spatial_calibration");
     }
 
+    std::string handleSourceLocked(const HostCommand& command) {
+        if(command.args.size()!=1) return errorJson("source expects native or a supported silent virtual endpoint");
+        const auto name=wideFromUtf8(command.args[0]);
+        if(command.args[0]!="native" && name!=L"CABLE Input (VB-Audio Virtual Cable)")
+            return errorJson("Select the native endpoint or the supported VB-CABLE playback input; physical outputs cannot be sources");
+        if(!restoringState_ && command.args[0]!="native") {
+            const auto devices=enumerateRenderDevices();
+            if(std::count_if(devices.begin(),devices.end(),[&](const auto& d){return d.name==name && d.isVirtualTransport;})!=1)
+                return errorJson("The selected virtual playback source is missing or ambiguous");
+        }
+        configureExternalSourceName(command.args[0]=="native"?std::wstring{}:name);
+        if(restoringState_) return ackJson("source");
+        relay_.stop();sourceId_.clear();clearSpatialPublicationLocked();
+        ensureRelayLocked();
+        return statusJsonLocked();
+    }
+
     std::string handleOutputLocked(const HostCommand& command) {
         if (command.args.size() != 1) return errorJson("output expects one device id or auto");
         const std::wstring previous = preferredDestinationId_;
@@ -662,7 +680,13 @@ private:
     std::string handleHeadphoneProfileLocked(const HostCommand& command) {
         ApoControlState next = manualControl_;
         std::string error;
-        if (!applyHeadphoneProfileArgs(command.args, next, error)) return errorJson(error);
+        auto args = command.args;
+        if (command.name == "headphone_profile_named") {
+            if (args.size()<5 || args[0].empty() || args[0].size()>1024 || args[1].empty() || args[1].size()>200 || args[2].size()>100)
+                return errorJson("invalid headphone identity");
+            args.erase(args.begin(),args.begin()+3);
+        }
+        if (!applyHeadphoneProfileArgs(args, next, error)) return errorJson(error);
         manualControl_ = next;
         if (mode_ == ProcessingMode::Signature) {
             const float volume = destinationId_.empty()
@@ -673,7 +697,7 @@ private:
             control_ = manualControl_;
             pushControlLocked();
         }
-        return ackJson("headphone_profile");
+        return ackJson(command.name);
     }
 
     std::string handleAppVolumeLocked(const HostCommand& command) {
@@ -704,7 +728,9 @@ private:
             out << "{\"id\":" << quoted(utf8FromWide(device.id))
                 << ",\"name\":" << quoted(utf8FromWide(device.name))
                 << ",\"default\":" << (device.isDefault ? "true" : "false")
-                << ",\"pulsefx\":" << (device.isPulseFx ? "true" : "false") << '}';
+                << ",\"pulsefx\":" << (device.isPulseFx || device.isVirtualTransport ? "true" : "false")
+                << ",\"consoleDefault\":" << (device.isConsoleDefault ? "true" : "false")
+                << ",\"communicationsDefault\":" << (device.isCommunicationsDefault ? "true" : "false") << '}';
         }
         out << "]}";
         return out.str();
@@ -759,6 +785,7 @@ private:
             << ",\"enginePid\":" << GetCurrentProcessId()
             << ",\"routingActive\":" << (routingActive ? "true" : "false")
             << ",\"sourceId\":" << quoted(utf8FromWide(sourceId_))
+            << ",\"configuredSourceName\":" << quoted(utf8FromWide(configuredExternalSourceName()))
             << ",\"destinationId\":" << quoted(utf8FromWide(destinationId_))
             << ",\"preferredDestinationId\":" << quoted(utf8FromWide(preferredDestinationId_))
             << ",\"error\":" << quoted(effectiveError)

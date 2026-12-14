@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, shell } = require('electron');
 const { BackgroundClient } = require('./backgroundClient.cjs');
 const { mergeEngineSettings } = require('./engineSettings.cjs');
+const {legacyItems,removeLegacy,migrateStartup}=require('./startup.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -9,7 +10,7 @@ const mediaLaunch = require('./mediaLaunch.cjs');
 const radio = require('./radio.cjs');
 const { validateNativeCommand } = require('./nativeCommandPolicy.cjs');
 
-if (!app.isPackaged && process.env.PULSEFX_DESKTOP_STATE_DIR) {
+if ((!app.isPackaged || process.argv.includes('--pulsefx-validation')) && process.env.PULSEFX_DESKTOP_STATE_DIR) {
   const directory = path.resolve(process.env.PULSEFX_DESKTOP_STATE_DIR);
   fs.mkdirSync(directory, {recursive:true});
   app.setPath('userData', directory);
@@ -42,12 +43,13 @@ function loginOptions() {
 }
 function loginState() {
   if(process.platform!=='win32'||!app.isPackaged) return {available:false,enabled:false};
-  return {available:true,enabled:app.getLoginItemSettings(loginOptions()).openAtLogin===true};
+  return {available:true,enabled:app.getLoginItemSettings(loginOptions()).openAtLogin===true || legacyItems(app,process.execPath).some(x=>x.enabled)};
 }
 ipcMain.handle('pulsefx:login:get',()=>loginState());
 ipcMain.handle('pulsefx:login:set',(_event,enabled)=>{
   if(typeof enabled!=='boolean'||!loginState().available) throw new Error('Windows startup unavailable');
   app.setLoginItemSettings({...loginOptions(),openAtLogin:enabled});
+  removeLegacy(app,process.execPath);
   const state=loginState();
   if(state.enabled!==enabled) throw new Error('Windows did not confirm the startup change');
   return state;
@@ -331,7 +333,7 @@ ipcMain.handle('pulsefx:autoeq:apply', async (_event, modelPath) => {
     throw new Error('invalid AutoEq model path');
   }
   const profile = await autoeq.loadProfile(app.getPath('userData'), modelPath);
-  await commandNative('headphone_profile', autoeq.nativeArgs(profile));
+  await commandNative('headphone_profile_named', [profile.model.path,profile.model.name,autoeq.REVISION,...autoeq.nativeArgs(profile)]);
   return {
     ok: true,
     revision: autoeq.REVISION,
@@ -381,6 +383,7 @@ ipcMain.handle('pulsefx:system:default-apps', async () => {
     return false;
   }
 });
+ipcMain.handle('pulsefx:system:sound-settings',()=>shell.openExternal('ms-settings:sound'));
 ipcMain.handle('pulsefx:radio:click', async (_event, stationuuid) => radio.recordClick(stationuuid));
 
 const initialMediaAction = mediaLaunch.openFilesAction(process.argv, process.cwd());
@@ -400,6 +403,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    if(process.platform==='win32' && app.isPackaged) migrateStartup(app,process.execPath,loginOptions());
     const background=process.argv.includes('--pulsefx-background')&&!initialMediaAction;
     try { await createTray(); } catch { /* No tray: show the controller. */ }
     createWindow(background&&Boolean(tray));

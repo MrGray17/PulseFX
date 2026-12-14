@@ -24,4 +24,10 @@ int main() {
     check(selectPhysicalOutput({speaker, headset}, L"") == L"headset", "follow physical default");
     check(selectPhysicalOutput({speaker, headset}, L"speaker") == L"speaker", "honor explicit physical sink");
     check(selectPhysicalOutput({speaker, headset}, L"missing") == L"headset", "fallback on unplug");
+    const AudioDeviceInfo transport{L"cable16", L"CABLE In 16ch", true, false, false, true};
+    check(selectPhysicalOutput({transport, speaker}, L"cable16") == L"speaker", "exclude unused virtual transport");
+    check(selectSource({transport, speaker}, false).empty(), "transport requires explicit source configuration");
+    auto communications = headset;communications.isDefault=false;communications.isCommunicationsDefault=true;
+    check(selectPhysicalOutput({transport, speaker, communications}, L"",L"speaker")==L"headset", "auto follows physical communications default behind virtual media route");
+    check(selectPhysicalOutput({transport, speaker}, L"",L"speaker")==L"speaker", "auto keeps valid fallback without a physical default");
 }

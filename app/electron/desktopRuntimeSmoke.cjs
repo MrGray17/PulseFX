@@ -84,6 +84,13 @@ const host = path.resolve(process.env.PULSEFX_AUDIO_HOST || path.join(root, '../
     const independent=await waitStatus(s=>s.enginePid===first.enginePid);
     assert.deepEqual((await send('daemon_state')).commands,before.commands);
     results.electronTreeTerminated={workerPid:independent.enginePid,unchanged:true};
+    const {stdout:parentText}=await execute('powershell.exe',['-NoProfile','-Command',
+      '(Get-CimInstance Win32_Process -Filter ("ProcessId="+$env:PULSEFX_TEST_WORKER)).ParentProcessId'],
+      {windowsHide:true,env:{...env,PULSEFX_TEST_WORKER:String(first.enginePid)}});
+    const originalSupervisor=Number(parentText.trim());
+    assert.ok(Number.isInteger(originalSupervisor) && originalSupervisor>0);
+    await execute('taskkill',['/PID',String(originalSupervisor),'/F'],{windowsHide:true});
+    assert.equal((await waitStatus()).enginePid,first.enginePid);
     const reopened=await launch();
     await expect(reopened.locator('button.master')).toContainText('Off');
     await expect(reopened.getByRole('button',{name:'Signature mode'})).toHaveAttribute('aria-pressed','true');
@@ -98,6 +105,7 @@ const host = path.resolve(process.env.PULSEFX_AUDIO_HOST || path.join(root, '../
     assert.equal(recovered.scene.ruleCount,1);
     assert.deepEqual((await send('daemon_state')).commands,before.commands);
     results.workerCrash={oldPid:first.enginePid,newPid:recovered.enginePid,settingsRestored:true};
+    results.supervisorCrash={oldSupervisorPid:originalSupervisor,orphanAdopted:true,subsequentWorkerRecovery:true};
     assert.equal((await send('quit')).ok,true);
     await waitStopped();
     const supervisor=spawn(host,['--supervise'],{env,detached:true,windowsHide:true,stdio:'ignore'});

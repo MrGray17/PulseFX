@@ -194,6 +194,8 @@ function App() {
     if (next?.type === 'status') {
       setStatus(next);
       // Auto routing stays Auto; display the current destination separately.
+      if(typeof next.controls?.enabled==='boolean') setEnabled(next.controls.enabled);
+      if(typeof next.preferredDestinationId==='string') setOutputId(next.preferredDestinationId);
     }
   };
   const refreshDevices = async () => {
@@ -218,29 +220,31 @@ function App() {
     } finally { setHeadphoneLoading(false); }
   };
 
-  const sendEffect = async (id, on, amount) => {
+  const sendEffect = async (id, on, amount, send = run) => {
     const normalized = on ? clamp(amount, 0, 100) / 100 : 0;
     if (id === 'night') {
-      await run('night', on);
-      await run('dynamics', normalized);
+      await send('night', on);
+      await send('dynamics', normalized);
       return;
     }
-    await run(id === 'spatial' ? 'spatial' : id, normalized);
+    await send(id === 'spatial' ? 'spatial' : id, normalized);
   };
 
   const syncAllControls = async (state) => {
-    await run('enabled', state.enabled);
-    await run('preamp', state.preamp);
-    await run('pitch', state.pitch);
-    await run('headphone_enable', false);
-    for (const effect of effects) await sendEffect(effect.id, Boolean(state.effectEnabled[effect.id]), state.effectAmounts[effect.id] ?? 0);
-    await run('speaker_gains', ...speakerValues(state.speakerGains));
+    const send = async (name,...args) => { const r=await run(name,...args); if(r?.ok!==true) throw new Error('Could not restore '+name); return r; };
+    await send('enabled', state.enabled);
+    await send('preamp', state.preamp);
+    await send('pitch', state.pitch);
+    if (!state.nativeHeadphoneRestored) await send('headphone_enable', false);
+    for (const effect of effects) await sendEffect(effect.id, Boolean(state.effectEnabled[effect.id]), state.effectAmounts[effect.id] ?? 0, send);
+    await send('speaker_gains', ...speakerValues(state.speakerGains));
     const prefs=signaturePreferences(state);
-    await run('content_intent',prefs.contentIntent);
-    await run('interactive',prefs.interactive);
-    await run('spatial_tuning',prefs.listenerItd,prefs.listenerCrossfeed);
-    for (let index = 0; index < state.eq.length; index += 1) await run('eq', index, state.eq[index]);
-    if (state.outputId) await run('output', state.outputId);
+    await send('content_intent',prefs.contentIntent);
+    await send('interactive',prefs.interactive);
+    await send('spatial_tuning',prefs.listenerItd,prefs.listenerCrossfeed);
+    for (let index = 0; index < state.eq.length; index += 1) await send('eq', index, state.eq[index]);
+    if (state.outputId) await send('output', state.outputId);
+    if (state.nativeHeadphoneRestored) { await send('headphone_enable',state.headphoneEq); return; }
     if (state.headphoneModelPath) {
       try {
         const applied = await pulsefxApi.applyHeadphoneProfile(state.headphoneModelPath);
@@ -248,10 +252,11 @@ function App() {
           setSelectedHeadphone(applied.model ?? { path: state.headphoneModelPath, name: state.headphoneModelName || 'Selected model' });
           setHeadphoneRevision(applied.revision ?? state.headphoneRevision ?? '');
           setHeadphoneProfileInfo({ preampDb: applied.preampDb, filters: applied.filters });
-          if (state.headphoneEq) await run('headphone_enable', true);
+          if (state.headphoneEq) await send('headphone_enable', true);
           return;
         }
-      } catch (error) { setHeadphoneError(error instanceof Error ? error.message : String(error)); }
+        throw new Error('Headphone correction could not be restored');
+      } catch (error) { setHeadphoneError(error instanceof Error ? error.message : String(error)); throw error; }
     }
     if (state.headphoneEq && !state.headphoneModelPath) setHeadphoneError('Choose a headphone model before enabling correction.');
   };
@@ -270,6 +275,7 @@ function App() {
         preamp: clamp(saved.preamp ?? 0, -12, 9),
         pitch: clamp(saved.pitch ?? 0, -5, 5),
         headphoneEq: typeof saved.headphoneEq === 'boolean' ? saved.headphoneEq : false,
+        nativeHeadphoneRestored: saved.nativeHeadphoneRestored===true,
         headphoneModelPath: typeof saved.headphoneModelPath === 'string' ? saved.headphoneModelPath : '',
         headphoneModelName: typeof saved.headphoneModelName === 'string' ? saved.headphoneModelName : '',
         headphoneRevision: typeof saved.headphoneRevision === 'string' ? saved.headphoneRevision : '',
@@ -284,6 +290,7 @@ function App() {
       setEnabled(restored.enabled); setPreamp(restored.preamp); setPitch(restored.pitch); setHeadphoneEq(restored.headphoneEq);
       setHeadphoneRevision(restored.headphoneRevision);
       if (restored.headphoneModelPath) setSelectedHeadphone({ path: restored.headphoneModelPath, name: restored.headphoneModelName || 'Selected model' });
+      else if(saved.headphoneIdentityUnknown) setSelectedHeadphone({path:'',name:'Restored correction (model unknown)',unknown:true});
       setEffectEnabled(restored.effectEnabled); setEffectAmounts(restored.effectAmounts); setEq(restored.eq); setPreset(restored.preset); setOutputId(restored.outputId);
       setSpeakerGains(restored.speakerGains); setProfiles(normalizeProfiles(saved.profiles));
       setSignaturePrefs(signaturePreferences(restored));
@@ -291,7 +298,10 @@ function App() {
       setPlaylists(restoredPlaylists); setActivePlaylistId(restoredPlaylistId);
       setMediaVolume(clamp(saved.mediaVolume ?? 0.8, 0, 1));
       setShortcuts({ ...defaultShortcuts, ...(saved.shortcuts ?? {}) });
-      if (!saved.engineRestored && !saved.engineUnavailable) await syncAllControls(restored);
+      if (!saved.engineRestored && !saved.engineUnavailable) {
+        try { await syncAllControls(restored); }
+        catch(error) { setHostError(error.message); setEngineRestore(current=>({...current,unavailable:true})); }
+      }
       if (saved.engineUnavailable) setHostError('Engine state unavailable; reopen PulseFX to reconnect safely.');
       if (cancelled) return;
       setHydrated(true);
@@ -368,6 +378,7 @@ function App() {
     headphoneModelPath:selectedHeadphone?.path,headphoneModelName:selectedHeadphone?.name,
   });
   const saveProfile = () => {
+    if(selectedHeadphone?.unknown) { setProfileMessage('Select the exact headphone model before saving a full sound profile.'); return; }
     if (!profileName.trim()) return;
     const existing = profiles.find(p=>p.name.toLowerCase()===profileName.trim().toLowerCase());
     if (!existing && profiles.length>=50) { setProfileMessage('Maximum 50 profiles.'); return; }
@@ -633,9 +644,9 @@ function App() {
     <audio ref={audioRef} src={mediaSource || undefined} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onTimeUpdate={(event) => setMediaTime(event.currentTarget.currentTime)} onDurationChange={(event) => setMediaDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onEnded={() => { if (mediaKind === 'local') nextTrack(); else setIsPlaying(false); }}/>
     <header className="titlebar">
       <div className="brand"><div className="brand-mark"><AudioLines size={18}/></div><div><strong>PulseFX</strong><span>system audio</span></div></div>
-      <div className="header-tools"><div id="signature-mode-root" inert={profileBusy ? true : undefined}><SignatureModeControl/></div>{hydrated && <div id="adaptive-tools-root" inert={profileBusy ? true : undefined}><AdaptiveTools engineRestore={engineRestore} selectedHeadphone={selectedHeadphone}/></div>}</div>
+      <div className="header-tools"><div id="signature-mode-root" inert={profileBusy ? true : undefined}><SignatureModeControl/></div>{hydrated && <div id="adaptive-tools-root" inert={profileBusy ? true : undefined}><AdaptiveTools engineRestore={engineRestore} selectedHeadphone={selectedHeadphone} blocked={profileBusy}/></div>}</div>
       <div className={healthError || hasDrops ? 'health warning' : status.running ? 'health online' : 'health'}><span className="health-dot"/><span>{healthError ? 'Audio issue' : hasDrops ? 'Dropout detected' : status.running ? 'Engine live' : 'Engine offline'}</span></div>
-      <label className="output-pill"><Headphones size={15}/><span><small>OUTPUT</small>{physicalDevices.find((device) => device.id === (outputId || status.destinationId))?.name || 'Choose physical output'}</span><ChevronDown size={14}/><select aria-label="Physical audio output" value={outputId} onChange={(event) => changeOutput(event.target.value)}><option value="">Auto physical device</option>{physicalDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
+      <label className="output-pill"><Headphones size={15}/><span><small>OUTPUT</small>{physicalDevices.find((device) => device.id === (status.destinationId || outputId))?.name || 'Choose physical output'}</span><ChevronDown size={14}/><select aria-label="Physical audio output" value={outputId} onChange={(event) => changeOutput(event.target.value)}><option value="">Auto physical device</option>{physicalDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
       <button aria-label="Toggle PulseFX processing" className={enabled ? 'master on' : 'master'} onClick={toggleMaster}><Power size={17}/><span>{enabled ? 'On' : 'Off'}</span></button>
     </header>
     {healthError && <div className="system-banner"><CircleAlert size={15}/><span>{healthError}</span></div>}
@@ -670,6 +681,8 @@ function App() {
         {activeTab === 'player' && <section className="utility-card media-card"><div className="utility-heading"><div><p className="kicker">AUDIO PLAYER</p><h1>Your music</h1><p>Play local audio through the same PulseFX system-wide enhancement pipeline and organize tracks into persistent playlists.</p></div><div className="preset-row"><button className="refresh-button" onClick={() => pulsefxApi.openDefaultApps()}>Windows Default Apps</button><button className="large-toggle on" onClick={addAudioFiles}><Plus size={17}/>Add audio</button></div></div><div className="playlist-tools"><div className="playlist-tabs">{playlists.map((playlist) => <button key={playlist.id} className={playlist.id === activePlaylistId ? 'playlist-tab active' : 'playlist-tab'} onClick={() => selectPlaylist(playlist.id)}>{playlist.name}<span>{playlist.tracks.length}</span></button>)}</div><div className="playlist-create"><input aria-label="New playlist name" placeholder="New playlist" value={newPlaylistName} onChange={(event) => setNewPlaylistName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') createPlaylist(); }}/><button aria-label="Create playlist" onClick={createPlaylist}><Plus size={15}/></button><button aria-label="Delete active playlist" disabled={playlists.length <= 1} onClick={deleteActivePlaylist}><Trash2 size={15}/></button></div></div><div className="track-list">{!activePlaylist?.tracks?.length && <div className="empty-state">This playlist is empty. Add MP3, WAV, FLAC, M4A, AAC, OGG, Opus, or WebM audio.</div>}{activePlaylist?.tracks?.map((track, index) => <div className={mediaKind === 'local' && trackIndex === index ? 'track-row active' : 'track-row'} key={track.id}><button className="track-main" onClick={() => selectTrack(index)}><span className="track-number">{mediaKind === 'local' && trackIndex === index && isPlaying ? <AudioLines size={14}/> : index + 1}</span><strong>{track.name}</strong></button><button aria-label={`Remove ${track.name}`} className="track-remove" onClick={() => removeTrack(index)}><Trash2 size={14}/></button></div>)}</div></section>}
 
         {activeTab === 'radio' && <section className="utility-card media-card"><div className="utility-heading"><div><p className="kicker">INTERNET RADIO</p><h1>Live stations</h1><p>Browse popular, local, or country stations from the open Radio Browser directory and play them through PulseFX.</p></div></div><div className="preset-row"><button className={radioMode === 'popular' ? 'preset active' : 'preset'} onClick={() => browseRadio('popular')} disabled={radioLoading}>Popular</button><button className={radioMode === 'local' ? 'preset active' : 'preset'} onClick={() => browseRadio('local')} disabled={radioLoading}>Local{localCountryCode ? ` · ${localCountryCode}` : ''}</button><label className="output-pill"><Globe2 size={14}/><span><small>COUNTRY</small>{radioCountryCode || 'Choose'}</span><ChevronDown size={14}/><select aria-label="Radio country" value={radioCountryCode} onChange={(event) => selectRadioCountry(event.target.value)}><option value="">Choose country</option>{radioCountries.map((country) => <option key={country.code} value={country.code}>{country.code} · {country.stationcount.toLocaleString()} stations</option>)}</select></label></div><div className="radio-search"><Search size={17}/><input aria-label="Search radio stations" placeholder="Search station name…" value={radioQuery} onChange={(event) => setRadioQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') refreshRadio(); }}/><button onClick={() => refreshRadio()} disabled={radioLoading}>{radioLoading ? 'Loading…' : 'Search'}</button></div>{radioError && <div className="profile-error"><CircleAlert size={15}/><span>{radioError}</span></div>}<div className="station-list">{radioLoading && radioStations.length === 0 && <div className="empty-state">Finding live stations…</div>}{!radioLoading && radioStations.length === 0 && !radioError && <div className="empty-state">No stations loaded.</div>}{radioStations.map((station) => <button key={station.stationuuid} className={activeStation?.stationuuid === station.stationuuid ? 'station-row active' : 'station-row'} onClick={() => playStation(station)}><div className="station-play">{activeStation?.stationuuid === station.stationuuid && isPlaying ? <AudioLines size={16}/> : <Play size={14}/>}</div><div><strong>{station.name}</strong><span>{[station.country || station.countrycode, station.tags?.split(',')[0], station.codec, station.bitrate ? `${station.bitrate} kbps` : ''].filter(Boolean).join(' · ')}</span></div></button>)}</div><p className="muted-note">Station discovery uses the free/open Radio Browser network and automatically fails over between its API servers.</p></section>}
+
+        {activeTab === 'settings' && <section className="utility-card routing-card"><p className="kicker">AUDIO SETUP</p><h2>System-wide processing</h2><p className="muted-note">Use your installed signed virtual playback device to send application audio through PulseFX. Your headphones or speakers remain the listening output.</p><div className="profile-form"><label>Playback source<select aria-label="Virtual playback source" value={status.configuredSourceName || 'native'} onChange={async e=>{const next=await run('source',e.target.value);if(next?.type==='status')setStatus(next);await refreshDevices();}}><option value="native">PulseFX native endpoint</option><option value="CABLE Input (VB-Audio Virtual Cable)">VB-CABLE ? CABLE Input</option></select></label><button className="refresh-button" onClick={()=>pulsefxApi.openSoundSettings()}>Open Windows Sound settings</button></div><p className="muted-note">{status.running ? 'Engine connected. Choose CABLE Input as the Windows playback output to enhance all apps. Keep communications on your physical device while configuring.' : 'Choose VB-CABLE after installing its official signed driver, or use a production-signed PulseFX native endpoint.'}</p></section>}
 
         {activeTab === 'settings' && <section className="utility-card settings-card"><p className="kicker">QUICK CONTROLS</p><div className="login-control"><div><strong>Start audio engine with Windows</strong><p className="muted-note">Start the independent native audio engine at sign-in, without opening this interface. Routing must already be configured.</p></div><button className="refresh-button" disabled={!loginState.available||loginBusy} onClick={toggleLogin}>{loginState.enabled?'Disable startup':'Enable startup'}</button></div>{loginError&&<p role="alert">{loginError}</p>}<div className="login-control"><div><strong>Independent audio engine</strong><p className="muted-note">Closing the interface keeps enhancement running. To stop the engine, select your physical Windows playback device first.</p></div><button className="refresh-button" onClick={()=>pulsefxApi.stopEngine().catch(e=>setLoginError(e.message))}>Stop engine and close</button></div><div className="utility-heading"><div><h1>Global hotkeys</h1><p>Click a shortcut field and press the key combination you want. PulseFX registers it globally, so it works while the main window is hidden in the system tray.</p></div></div><div className="shortcut-list">{Object.entries(shortcutLabels).map(([action, label]) => <label className="shortcut-row" key={action}><span><strong>{label}</strong><small>{action}</small></span><input aria-label={`${label} shortcut`} readOnly value={shortcuts[action] ?? ''} onKeyDown={(event) => { const value = acceleratorFromEvent(event); if (value) setShortcuts((current) => ({ ...current, [action]: value })); }}/></label>)}</div><button className="refresh-button settings-reset" onClick={() => setShortcuts(defaultShortcuts)}>Reset defaults</button><p className="muted-note">Quick Controls are also available from the PulseFX system-tray icon: processing, 3D Surround, EQ presets, Apps Volume Controller, Player, and Radio.</p></section>}
 

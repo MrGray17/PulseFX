@@ -10,12 +10,13 @@
     "dev:web": "vite --host 127.0.0.1",
     "dev:electron": "wait-on http://127.0.0.1:5173 && electron . --dev",
     "dev": "concurrently -k -n web,desktop \"npm:dev:web\" \"npm:dev:electron\"",
-    "build": "node electron/nativeCommandPolicy.test.cjs && node electron/backgroundClient.test.cjs && node src/audioProfiles.test.js && vite build",
+    "build": "node electron/nativeCommandPolicy.test.cjs && node electron/backgroundClient.test.cjs && node electron/startup.test.cjs && node src/audioProfiles.test.js && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test:ui": "playwright test",
     "test:desktop-runtime": "node electron/desktopRuntimeSmoke.cjs",
     "desktop": "electron .",
-    "dist:win": "npm run build && electron-builder --win nsis"
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:user-mode": "npm run build && electron-builder --config electron-builder.user-mode.cjs --win --x64"
   },
   "dependencies": {
     "lucide-react": "1.33.0",

@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('pulsefx', {
   listRadioCountries() { return ipcRenderer.invoke('pulsefx:radio:countries'); },
   getLocaleCountryCode() { return ipcRenderer.invoke('pulsefx:system:country-code'); },
   openDefaultApps() { return ipcRenderer.invoke('pulsefx:system:default-apps'); },
+  openSoundSettings() { return ipcRenderer.invoke('pulsefx:system:sound-settings'); },
   recordRadioClick(stationuuid) { return ipcRenderer.invoke('pulsefx:radio:click', stationuuid); },
   onEvent(callback) { return subscribeEvent(callback); },
   onHostState(callback) { return subscribeHostState(callback); },

@@ -44,6 +44,7 @@ class BackgroundClient {
     this.endpointPromise=null;
     this.queue=Promise.resolve();
     this.closed=false;
+    this.supervisionRequested=false;
   }
   async endpoint() {
     if(!this.endpointPromise) {
@@ -69,6 +70,7 @@ class BackgroundClient {
     const task=this.queue.then(async()=>{
       if(this.closed)throw new Error('Desktop controller is closing');
       const endpoint=await this.endpoint();
+      if(!this.supervisionRequested){this.launch();this.supervisionRequested=true;}
       let launched=false;
       const deadline=Date.now()+20000;
       for(;;) {

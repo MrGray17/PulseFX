@@ -455,3 +455,22 @@ test('reconnecting to a restored engine does not resend a stale startup profile'
   const calls=await getCalls(page,'command');
   expect(calls.every(x=>['status','devices','apps'].includes(x.name))).toBe(true);
 });
+
+
+test('interrupted first initialization completes missing native controls',async({page})=>{
+  await installDesktopMock(page,{engineRestored:false,mode:'manual',enabled:false,preamp:2.5,preset:'Flat',eq:Array(31).fill(0),engineCommands:[{name:'enabled',args:['false']}]});
+  await page.goto('/');
+  await expectNativeCommand(page,'preamp',args=>Number(args[0])===2.5);
+  await expectNativeCommand(page,'eq',args=>Number(args[0])===30);
+  await expectNativeCommand(page,'engine_ready',args=>Number(args[0])===1);
+});
+
+test('unknown restored headphone identity cannot become a misleading saved profile',async({page})=>{
+  await installDesktopMock(page,{engineRestored:true,mode:'manual',headphoneEq:true,headphoneIdentityUnknown:true,headphoneModelPath:'',eq:Array(31).fill(0)});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Profiles',exact:true}).click();
+  await page.getByLabel('Audio profile name').fill('Unknown model');
+  await page.getByRole('button',{name:'Save profile'}).click();
+  await expect(page.getByText('Select the exact headphone model before saving a full sound profile.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Load Unknown model'})).toHaveCount(0);
+});

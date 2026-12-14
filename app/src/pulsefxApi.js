@@ -5,6 +5,7 @@ const processingMode = new ProcessingModeCoordinator();
 
 export const pulsefxApi = {
   available: Boolean(desktop),
+  async openSoundSettings() { return desktop?.openSoundSettings?.(); },
   async command(name, ...args) {
     if (!desktop) return { ok: false, type: 'offline', error: 'Native PulseFX host is available only in the desktop app.' };
     const result = await desktop.command(name, ...args);

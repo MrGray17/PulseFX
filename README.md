@@ -4,7 +4,7 @@ PulseFX is a Windows system-wide audio enhancement project built around a native
 
 The engineering goal is no longer to merely copy a competitor feature list. PulseFX is being built as an original enhancement engine that aims to combine the strongest parts of products such as Boom 3D and FxSound while improving adaptability, transparency, realtime safety, and testability. Boom's proprietary DSP source/assets and FxSound's AGPL implementation are not copied into PulseFX.
 
-> **Status:** code-complete pre-release candidate. The repository implementation now includes the adaptive Signature engine and has automated coverage across Windows/Linux native DSP, the Windows host, desktop/Playwright interactions, x64 + ARM64 virtual-driver builds, objective A/B tooling, and architecture-specific NSIS packaging. A public-quality release still requires trusted production driver signing, physical Windows lifecycle/hardware validation, and real volume-matched competitor/reference listening tests.
+> **Status:** integration candidate; feature gaps and physical validation remain. The repository implementation now includes the adaptive Signature engine and has automated coverage across Windows/Linux native DSP, the Windows host, desktop/Playwright interactions, x64 + ARM64 virtual-driver builds, objective A/B tooling, and architecture-specific NSIS packaging. A public-quality release still requires trusted production driver signing, physical Windows lifecycle/hardware validation, and real volume-matched competitor/reference listening tests.
 
 ## The default experience
 

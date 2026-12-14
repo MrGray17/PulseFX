@@ -77,6 +77,7 @@ inline std::filesystem::path journalPath() {
 }
 inline std::string journalKey(const HostCommand& command) {
     const auto& n = command.name;
+    if (n == "headphone_profile_named") return "headphone_profile";
     if (n == "scene_set" || n == "scene_remove") {
         if (command.args.empty()) return "";
         return "scene:" + normalizeSceneProcessKey(command.args[0]);
@@ -93,10 +94,10 @@ inline std::string journalKey(const HostCommand& command) {
         } catch(...) { return ""; }
     }
     static const std::vector<std::string> names{
-        "mode","output","enabled","night","headphone_enable","headphone_profile","preamp",
+        "mode","source","output","enabled","night","headphone_enable","headphone_profile","preamp",
         "bass","clarity","fidelity","spatial","surround","ambience","dynamics","pitch",
         "speaker_gains","content_intent","interactive","spatial_tuning",
-        "signature_strength","scene_enable","scene_clear","spatial_calibration"};
+        "signature_strength","scene_enable","scene_clear","spatial_calibration","engine_ready"};
     return std::find(names.begin(), names.end(), n) != names.end() ? n : "";
 }
 inline bool acknowledged(const std::string& response) {
@@ -266,12 +267,27 @@ inline int supervise(Security& security) {
     FreeConsole(); // the login-launched native supervisor must not retain a console window
     DWORD delay=500;
     for(;;) {
-        std::wstring line=L"\""+executable+L"\" --daemon";
-        STARTUPINFOW startup{}; startup.cb=sizeof(startup);
-        PROCESS_INFORMATION info{};
-        if(!CreateProcessW(executable.c_str(),line.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
-            nullptr,nullptr,&startup,&info)) return 3;
-        Handle process(info.hProcess), thread(info.hThread);
+        Handle process;
+        // Adopt a surviving orphan instead of launching a duplicate worker and
+        // mistaking its normal exit for an intentional engine shutdown.
+        {
+            Handle pipe(CreateFileW(security.pipeName().c_str(),GENERIC_READ|GENERIC_WRITE,
+                0,nullptr,OPEN_EXISTING,0,nullptr));
+            ULONG pid=0;
+            if(pipe.valid() && GetNamedPipeServerProcessId(pipe.value,&pid))
+                process.value=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+        }
+        if(!process.valid()) {
+            Handle worker(OpenMutexW(SYNCHRONIZE,FALSE,security.mutexName(L".worker").c_str()));
+            if(worker.valid()) { Sleep(100); continue; } // worker starting or serving another client
+            std::wstring line=L"\""+executable+L"\" --daemon";
+            STARTUPINFOW startup{}; startup.cb=sizeof(startup);
+            PROCESS_INFORMATION info{};
+            if(!CreateProcessW(executable.c_str(),line.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+                nullptr,nullptr,&startup,&info)) return 3;
+            process.value=info.hProcess;
+            CloseHandle(info.hThread);
+        }
         const auto began=GetTickCount64();
         WaitForSingleObject(process.value,INFINITE);
         DWORD code=1;

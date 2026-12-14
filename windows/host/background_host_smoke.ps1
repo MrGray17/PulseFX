@@ -46,11 +46,15 @@ try {
     if(-not (Send-Command 'preamp 2.5').ok){throw 'Control update failed'}
     if(-not (Send-Command 'mode manual').ok){throw 'Mode update failed'}
     if(-not (Send-Command 'enabled false').ok){throw 'Bypass update failed'}
+    if(-not (Send-Command 'headphone_profile_named "test/model" "Test model" test-revision -4 1 PK 1000 1 -2').ok){throw 'Named headphone update failed'}
+    if(-not (Send-Command 'engine_ready 1').ok){throw 'Initialization completion update failed'}
     # Every request above used a separate client that closed its connection.
     $next=Wait-Status
     if($next.enginePid -ne $first.enginePid -or $next.controls.preampDb -ne 2.5 -or $next.controls.enabled -ne $false){throw 'Engine lost state on client disconnect'}
     $journal=Send-Command 'daemon_state'
-    if($journal.commands.Count -ne 3){throw 'Wrong acknowledged journal count'}
+    if($journal.commands.Count -ne 5){throw 'Wrong acknowledged journal count'}
+    $headphone=@($journal.commands | Where-Object {$_.name -eq 'headphone_profile_named'})
+    if($headphone.Count -ne 1 -or $headphone[0].args[0] -ne 'test/model'){throw 'Headphone identity was not journaled atomically'}
     $duplicate=Start-Process -FilePath $HostPath -ArgumentList '--supervise' -WindowStyle Hidden -PassThru
     if(-not $duplicate.WaitForExit(5000)){Stop-Process -Id $duplicate.Id -Force;throw 'Duplicate supervisor did not exit'}
     if($duplicate.ExitCode -ne 0){throw 'Duplicate supervisor returned an error'}

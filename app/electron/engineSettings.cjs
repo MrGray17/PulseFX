@@ -2,7 +2,8 @@
 // Native acknowledged settings win over a delayed renderer settings write.
 function mergeEngineSettings(saved,commands,status) {
   if(!Array.isArray(commands)||commands.length===0)return saved;
-  const next={...saved,engineRestored:true,engineCommands:commands,mode:status?.controls?.mode||saved.mode,
+  const complete=commands.some(c=>c.name==='engine_ready' && String(c.args[0])==='1');
+  const next={...saved,engineRestored:complete,engineCommands:commands,mode:status?.controls?.mode||saved.mode,
     effectEnabled:{...saved.effectEnabled},effectAmounts:{...saved.effectAmounts},
     eq:Array.isArray(saved.eq)&&saved.eq.length===31?[...saved.eq]:Array(31).fill(0)};
   const bool=v=>v==='true'||v==='1'||v==='on';
@@ -13,8 +14,16 @@ function mergeEngineSettings(saved,commands,status) {
     if(name==='pitch')next.pitch=n;
     if(name==='output')next.outputId=v==='auto'?'':v;
     if(name==='headphone_enable')next.headphoneEq=bool(v);
-    if(name==='headphone_profile'&&Number(args[1])===0){
-      next.headphoneModelPath='';next.headphoneModelName='';next.headphoneEq=false;
+    if(name==='headphone_profile'||name==='headphone_profile_named'){
+      next.nativeHeadphoneRestored=true;
+      if(name==='headphone_profile_named') {
+        [next.headphoneModelPath,next.headphoneModelName,next.headphoneRevision]=args;
+        next.headphoneIdentityUnknown=false;
+      } else {
+        next.headphoneModelPath='';next.headphoneModelName='';next.headphoneRevision='';
+        next.headphoneIdentityUnknown=Number(args[1])>0;
+        if(Number(args[1])===0) next.headphoneEq=false;
+      }
     }
     if(name==='eq'){
       const band=Number(v);

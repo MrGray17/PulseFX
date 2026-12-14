@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {createPortal} from 'react-dom';
 import { Activity, Gauge, RadioTower, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { pulsefxApi } from './pulsefxApi.js';
 import './adaptiveTools.css';
@@ -133,7 +134,7 @@ async function playSpatialProbe() {
   }
 }
 
-export function AdaptiveTools({ selectedHeadphone, engineRestore }) {
+export function AdaptiveTools({ selectedHeadphone, engineRestore, blocked }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('scenes');
   const [state, setState] = useState(() => {
@@ -180,20 +181,23 @@ export function AdaptiveTools({ selectedHeadphone, engineRestore }) {
 
   const replayPolicy = async () => {
     const current = stateRef.current;
-    await command('scene_enable', current.sceneAutomation);
-    await command('signature_strength', current.signatureStrength);
-    await command('scene_clear');
+    const send = async (name,...args) => {const result=await command(name,...args); if(result?.ok!==true) throw new Error('Could not restore '+name);};
+    await send('scene_enable', current.sceneAutomation);
+    await send('signature_strength', current.signatureStrength);
+    await send('scene_clear');
     for (const rule of current.rules) {
-      await command('scene_set', rule.processKey, rule.content, rule.lowLatency, rule.priority);
+      await send('scene_set', rule.processKey, rule.content, rule.lowLatency, rule.priority);
     }
     const currentCalibration = safeCalibration(current.calibrations[headphoneRef.current.key] ?? DEFAULT_CALIBRATION);
-    await applyCalibration(currentCalibration);
+    const applied=await applyCalibration(currentCalibration);
+    if(applied?.ok!==true) throw new Error('Could not restore calibration');
+    await send('engine_ready',1);
   };
 
   useEffect(() => {
     // Native persistence owns reconnect and crash recovery. Startup migration
     // runs only when there was no acknowledged native journal.
-    if (!engineRestore?.restored && !engineRestore?.unavailable) replayPolicy();
+    if (!engineRestore?.restored && !engineRestore?.unavailable) replayPolicy().catch(error=>setCalibrationError(error.message));
   }, []);
 
   useEffect(() => {
@@ -326,7 +330,7 @@ export function AdaptiveTools({ selectedHeadphone, engineRestore }) {
 
   return <>
     <button className="adaptive-tools-launch" aria-label="Open Adaptive Tools" onClick={() => setOpen(true)}><Activity size={15}/><span>Adaptive</span></button>
-    {open && <div className="adaptive-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+    {open && createPortal(<div className="adaptive-overlay" inert={blocked ? true : undefined} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section className="adaptive-panel" role="dialog" aria-modal="true" aria-label="Adaptive Tools">
         <header className="adaptive-header"><div><p>ADAPTIVE ENGINE</p><h2>PulseFX Lab</h2></div><button aria-label="Close Adaptive Tools" onClick={() => setOpen(false)}><X size={18}/></button></header>
         <nav className="adaptive-tabs">
@@ -382,6 +386,6 @@ export function AdaptiveTools({ selectedHeadphone, engineRestore }) {
           <p className="adaptive-note">“Internal buffer + DSP” is an engineering metric from PulseFX itself. Final end-to-end latency targets still require physical Windows measurement across actual devices.</p>
         </div>}
       </section>
-    </div>}
+    </div>,document.body)}
   </>;
 }

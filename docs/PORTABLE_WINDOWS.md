@@ -52,3 +52,27 @@ Check actual playback, no feedback/duplicate audio, device switching,
 sleep/resume, latency, 60-minute continuity, and volume-matched Boom 3D A/B
 listening before relying on the setup. A green build alone does not establish
 these results.
+
+
+## User-mode installer and in-app setup
+
+`npm run dist:user-mode` in `app` builds a per-user installer and ZIP containing
+Electron and the native supervisor/worker. It contains no PulseFX kernel driver
+and never changes Secure Boot or signature enforcement. A compatible trusted
+virtual endpoint is still required separately. This is a candidate installation
+path, not a claim of completed hardware validation.
+
+After installing the official signed VB-CABLE package, open PulseFX Settings,
+choose **VB-CABLE ? CABLE Input** under **Virtual playback source**, and choose
+physical headphones/speakers as the listening output. Source selection persists
+in the native journal and survives Electron exit, worker recovery, and native
+login launch; environment variables are no longer required for this setup.
+Only the known silent VB-CABLE playback input and the native PulseFX endpoint
+are accepted by this source control. Physical outputs and the 16-channel cable
+sibling are excluded from physical fallback selection.
+
+Configure Windows playback routing only after the engine is connected. Keep a
+physical communications default during setup. Switching all audio to the virtual
+source before an engine is running produces silence. Restore physical defaults
+before explicitly stopping the engine or uninstalling. Normal interface exit
+keeps native enhancement running.

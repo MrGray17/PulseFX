@@ -86,3 +86,30 @@ Do not assume installation or reboot success until endpoint enumeration confirms
 
 The original acceptance goal remains open: a normal Windows installation and
 daily listening that the user prefers to Boom 3D. No audio-superiority claim is made.
+
+
+## Resumed after reboot
+
+- VB-CABLE installation is confirmed by actual endpoint enumeration. User's
+  current earphones appear as AB13X USB Audio; Realtek is the unplugged fallback.
+  Do not select an unrelated measured AutoEq model for AB13X.
+- User restored AB13X as communications default after VB-CABLE took that role.
+  Preserve automatic physical output behavior; do not silently pin a stale sink.
+- PR #12 review fixes added: initialization-complete journal marker, atomic named
+  headphone correction, migration of legacy Windows startup entries, and adopting
+  an orphaned native worker under a replacement supervisor.
+- Real desktop lifecycle test passed again with supervisor termination, orphan
+  adoption and subsequent worker-crash recovery. `artifacts/desktop-runtime/run-So6NtA`.
+- 13 native suites and 20 UI tests pass. Source configuration is now a persisted
+  native control available in Settings; known silent transports cannot be sinks.
+- Per-user user-mode installer and ZIP built. Custom bounded resource replacement
+  handles a persistent Windows EBUSY during electron-builder's in-place resource
+  editing. Actual packaged-executable smoke is the next check.
+- The audible live probe run was stopped immediately when the user said to be
+  careful with their ears. No probe/native test/Electron processes remained.
+  Captures were contaminated by unrelated playback and were removed. An
+  interrupted-run record is under `artifacts/live-audio/run-qwBmpK/interrupted.json`.
+  Do not make continuity, latency or superiority claims from it.
+- **Further audible probes are paused.** Obtain explicit confirmation that
+  earphones are removed before enabling lab sound. Native lab probe and live
+  harness now refuse audible testing by default. Continue silent/offline checks.

@@ -5,6 +5,8 @@ const allowedCommands = new Set([
   'content', 'low_latency', 'signature_strength',
   'scene_enable', 'scene_set', 'scene_remove', 'scene_clear', 'spatial_calibration',
   'daemon_state',
+  'engine_ready', 'headphone_profile_named',
+  'source',
   'headphone_enable', 'headphone_profile', 'preamp', 'bass', 'clarity', 'fidelity', 'spatial',
   'surround', 'ambience', 'dynamics', 'pitch', 'eq', 'app_volume', 'app_mute', 'speaker_gains', 'content_intent', 'interactive', 'spatial_tuning',
 ]);
