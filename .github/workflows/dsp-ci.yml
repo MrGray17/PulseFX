@@ -219,6 +219,7 @@ jobs:
           Remove-Item -LiteralPath (Join-Path $stage 'resources/driver') -Recurse -Force
           Remove-Item -LiteralPath (Join-Path $stage 'resources/native/pulsefx_device_setup.exe') -Force
           Copy-Item -LiteralPath 'docs/PORTABLE_WINDOWS.md' -Destination (Join-Path $stage 'PORTABLE_WINDOWS.md')
+          Copy-Item -LiteralPath 'docs/WINDOWS_VALIDATION.md' -Destination (Join-Path $stage 'WINDOWS_VALIDATION.md')
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath 'app/release/PulseFX-Portable-${{ matrix.arch }}.zip' -Force
       - name: Upload portable user-mode package
         uses: actions/upload-artifact@v4

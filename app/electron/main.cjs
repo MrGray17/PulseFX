@@ -8,6 +8,8 @@ const autoeq = require('./autoeq.cjs');
 const mediaLaunch = require('./mediaLaunch.cjs');
 const radio = require('./radio.cjs');
 const { validateNativeCommand } = require('./nativeCommandPolicy.cjs');
+const { HostControlJournal } = require('./hostControlJournal.cjs');
+const hostControls = new HostControlJournal();
 
 const audioExtensions = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.webm']);
 const defaultShortcuts = {
@@ -23,6 +25,7 @@ let tray = null;
 let hostProcess = null;
 let hostReadline = null;
 let hostStartup = null;
+let hostReady = null;
 let hostGeneration = 0;
 let restarting = null;
 let appQuitting = false;
@@ -104,6 +107,7 @@ function invalidateHostProtocol(error) {
 
   const staleProcess = hostProcess;
   hostProcess = null;
+  hostReady = null;
   hostGeneration += 1;
   hostReadline?.close();
   hostReadline = null;
@@ -175,7 +179,7 @@ function scheduleRestart() {
 
 async function startHost() {
   if (hostProcess && !hostProcess.killed) {
-    if (hostStartup) await hostStartup.promise;
+    if (hostReady) await hostReady;
     return;
   }
 
@@ -230,12 +234,18 @@ async function startHost() {
       clearTimeout(request.timer);
       if (message && message.ok === false) request.reject(new Error(message.error || 'native host command failed'));
       else {
+        if (request.record && message?.ok === true) hostControls.remember(request.name, request.args);
         updateQuickState(request.name, request.args);
         request.resolve(message);
       }
     } else {
       broadcast('pulsefx:event', message);
     }
+  });
+
+  spawnedProcess.stdin.on('error', (error) => {
+    if (appQuitting || hostProcess !== spawnedProcess || hostGeneration !== generation) return;
+    invalidateHostProtocol(error);
   });
 
   spawnedProcess.stderr.on('data', (chunk) => {
@@ -259,13 +269,44 @@ async function startHost() {
     rejectPending(error);
     if (hostReadline === spawnedReadline) hostReadline = null;
     hostProcess = null;
+    hostReady = null;
     broadcast('pulsefx:host-state', { running: false, error: error.message });
     scheduleRestart();
   });
 
-  await startupPromise;
-  if (hostProcess === spawnedProcess && hostGeneration === generation) {
+  // The host's initial status only proves its protocol is responsive. Restore
+  // acknowledged controls before admitting fresh renderer commands; otherwise
+  // crash recovery silently resets the sound and can change master bypass.
+  const ready = startupPromise.then(async () => {
+    for (const { name, args } of hostControls.snapshot()) {
+      if (hostProcess !== spawnedProcess || hostGeneration !== generation || appQuitting) {
+        throw new Error('PulseFX native host changed during control recovery');
+      }
+      try {
+        await sendNative(name, args, false);
+      } catch (error) {
+        // An unplugged preferred sink must not prevent recovery on another
+        // available output. Keep its journal entry for a later restart.
+        if (name === 'output' && error.message === 'requested physical output is unavailable') {
+          broadcast('pulsefx:host-log', { stream: 'stderr', message: error.message });
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (hostProcess !== spawnedProcess || hostGeneration !== generation || appQuitting) {
+      throw new Error('PulseFX native host changed during startup');
+    }
     broadcast('pulsefx:host-state', { running: true, error: '' });
+  });
+  hostReady = ready;
+  try {
+    await ready;
+  } catch (error) {
+    if (!appQuitting && hostProcess === spawnedProcess && hostGeneration === generation) invalidateHostProtocol(error);
+    throw error;
+  } finally {
+    if (hostReady === ready) hostReady = null;
   }
 }
 
@@ -283,6 +324,10 @@ async function commandNative(name, args = []) {
   validateNativeCommand(name, args);
 
   await startHost();
+  return sendNative(name, args, true);
+}
+
+function sendNative(name, args, record) {
   if (!hostProcess?.stdin?.writable) throw new Error('PulseFX native host is unavailable');
   const line = [name, ...args.map(quoteHostArg)].join(' ');
   const commandProcess = hostProcess;
@@ -298,7 +343,7 @@ async function commandNative(name, args = []) {
         reject(new Error(`native host generation changed while handling ${name}`));
       }
     }, 4000);
-    pending.push({ name, args, resolve, reject, timer, generation: commandGeneration });
+    pending.push({ name, args, resolve, reject, timer, generation: commandGeneration, record });
     commandProcess.stdin.write(`${line}\n`, 'utf8', (error) => {
       if (!error) return;
       if (hostProcess === commandProcess && hostGeneration === commandGeneration) {
