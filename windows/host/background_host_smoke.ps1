@@ -11,8 +11,10 @@ $env:PULSEFX_ENGINE_STATE_FILE=Join-Path $root 'engine.commands'
 $env:PULSEFX_EXTERNAL_SOURCE="PulseFX CI missing endpoint $([guid]::NewGuid())"
 $supervisor=$null
 $workerPid=0
-$pipePath=(& $HostPath --endpoint | Select-Object -First 1)
-if($LASTEXITCODE -ne 0 -or -not $pipePath.StartsWith('\\.\pipe\')) {throw 'Could not resolve background endpoint'}
+$endpointFile=Join-Path $root 'endpoint.txt'
+$endpointProcess=Start-Process -FilePath $HostPath -ArgumentList '--endpoint' -NoNewWindow -Wait -PassThru -RedirectStandardOutput $endpointFile
+$pipePath=(Get-Content -LiteralPath $endpointFile -Raw).Trim()
+if($endpointProcess.ExitCode -ne 0 -or -not $pipePath.StartsWith('\\.\pipe\')) {throw 'Could not resolve background endpoint'}
 $pipeName=$pipePath.Substring(9)
 function Send-Command([string]$command,[int]$timeout=1000) {
     $pipe=[IO.Pipes.NamedPipeClientStream]::new('.', $pipeName,[IO.Pipes.PipeDirection]::InOut)
@@ -36,8 +38,8 @@ function Wait-Status {
     throw 'Background engine did not become ready'
 }
 try {
-    & $HostPath --check-stopped
-    if($LASTEXITCODE -ne 0){throw 'Test requires no existing background engine'}
+    $check=Start-Process -FilePath $HostPath -ArgumentList '--check-stopped' -Wait -PassThru -NoNewWindow
+    if($check.ExitCode -ne 0){throw 'Test requires no existing background engine'}
     $supervisor=Start-Process -FilePath $HostPath -ArgumentList '--supervise' -WindowStyle Hidden -PassThru
     $first=Wait-Status
     $workerPid=[int]$first.enginePid
@@ -65,8 +67,8 @@ try {
     if(-not (Send-Command 'quit').ok){throw 'Engine refused safe stop on CI'}
     if(-not $supervisor.WaitForExit(10000)){throw 'Supervisor restarted after explicit stop'}
     if($supervisor.ExitCode -ne 0){throw 'Supervisor did not exit cleanly'}
-    & $HostPath --check-stopped
-    if($LASTEXITCODE -ne 0){throw 'Engine still running after stop'}
+    $check=Start-Process -FilePath $HostPath -ArgumentList '--check-stopped' -Wait -PassThru -NoNewWindow
+    if($check.ExitCode -ne 0){throw 'Engine still running after stop'}
     Write-Host 'Independent engine reconnect, state persistence, duplicate prevention and crash recovery passed.'
 } finally {
     if($supervisor -and -not $supervisor.HasExited){Stop-Process -Id $supervisor.Id -Force -ErrorAction SilentlyContinue}
