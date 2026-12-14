@@ -219,3 +219,22 @@ daily listening that the user prefers to Boom 3D. No audio-superiority claim is 
   selection preserves power and slider input sends exactly one native command.
   All 22 UI tests pass. The packaged 0.2.2 bypass display was also verified live
   with the existing native worker, without changing audio state.
+
+- Actual packaged 0.2.3 renderer/IPC/native control check passed while bypassed:
+  selecting Bass preserved its enabled state; slider 30 -> 42 -> 30 reached the
+  native controls and restored the starting value. Worker remained 18408 and
+  processing stayed Off (`artifacts/control-runtime-ohWbyU`). Installed 0.2.3
+  exited 0 and reopened using the user's already-selected physical defaults.
+- Enabling login startup uncovered an actual Electron reporting mismatch:
+  correct `HKCU/Software/Microsoft/Windows/CurrentVersion/Run/PulseFXAudioEngine`
+  command was written and launchItems/executableWillLaunchAtLogin report it
+  enabled, but openAtLogin is false. The former UI consequently threw an error.
+  New state detection matches the owned user entry's exact name, native path
+  and StartupApproved enabled state. Unit cases reject disabled, stale-path,
+  other-name and machine entries. Actual Windows API check passes
+  (`artifacts/startup-native-state-1yjy1Q`).
+- Native-engine login startup was enabled for this user's requested persistent
+  setup, using the installed native executable with --supervise, without an
+  Electron startup entry. A real sign-out/sign-in has **not** been performed.
+  Version 0.2.4 is being packaged for the startup-state correction; Windows
+  remains on physical AB13X and processing remains bypassed during this work.

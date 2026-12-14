@@ -2,7 +2,7 @@
   "name": "pulsefx-control",
   "productName": "PulseFX",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "PulseFX system-wide audio enhancement controller",
   "main": "electron/main.cjs",
   "type": "module",
