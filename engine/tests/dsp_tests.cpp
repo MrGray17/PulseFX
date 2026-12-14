@@ -303,6 +303,26 @@ void testNightModeIntensity() {
     require(std::abs(loudDry / (6000.0 * 0.8 * 0.8) - 1.0) < 1.0e-5, "zero night intensity should be transparent");
 }
 
+void testCompactFirMatchesDenseReference() {
+    for (bool sparse : {false, true}) {
+        pulsefx::FirConvolver fir;
+        std::array<float, 256> impulse{}, history{};
+        for (std::size_t i = 0; i < impulse.size(); ++i)
+            impulse[i] = sparse && i % 17 ? 0.0f : 0.01f * std::sin(static_cast<float>(i + 1));
+        fir.setImpulse(impulse.data(), impulse.size());
+        std::size_t write = 0;
+        for (int frame = 0; frame < 4096; ++frame) {
+            const float input = std::sin(static_cast<float>(frame) * 0.271f);
+            history[write] = input;
+            float expected = 0;
+            for (std::size_t tap = 0; tap < impulse.size(); ++tap)
+                expected += impulse[tap] * history[(write + 256 - tap) % 256];
+            require(std::abs(fir.process(input) - expected) < 1.0e-7f, "compact FIR changed the convolution");
+            write = (write + 1) % 256;
+        }
+    }
+}
+
 void testNightModeReleaseIsContinuous() {
     for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
         pulsefx::Dynamics dynamics;
@@ -427,6 +447,7 @@ int main() {
     testReferenceEffectCompatibility();
     testNightModeIntensity();
     testNightModeReleaseIsContinuous();
+    testCompactFirMatchesDenseReference();
     testHeadphoneCorrectionProfileIsStable();
     testTruePeakDetectorCatchesInterSamplePeak();
     testLimiterContainsInterSamplePeak();

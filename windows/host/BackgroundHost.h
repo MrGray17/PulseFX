@@ -1,6 +1,7 @@
 #pragma once
 #ifdef _WIN32
 #include "HostProtocol.h"
+#include "pulsefx/ScenePolicy.h"
 #include <Windows.h>
 #include <sddl.h>
 #include <shlobj.h>
@@ -76,6 +77,12 @@ inline std::filesystem::path journalPath() {
 }
 inline std::string journalKey(const HostCommand& command) {
     const auto& n = command.name;
+    if (n == "scene_set" || n == "scene_remove") {
+        if (command.args.empty()) return "";
+        return "scene:" + normalizeSceneProcessKey(command.args[0]);
+    }
+    if (n == "content") return "content_intent";
+    if (n == "low_latency") return "interactive";
     if (n == "eq") {
         if(command.args.size()!=2) return "";
         try {
@@ -88,7 +95,8 @@ inline std::string journalKey(const HostCommand& command) {
     static const std::vector<std::string> names{
         "mode","output","enabled","night","headphone_enable","headphone_profile","preamp",
         "bass","clarity","fidelity","spatial","surround","ambience","dynamics","pitch",
-        "speaker_gains","content_intent","interactive","spatial_tuning"};
+        "speaker_gains","content_intent","interactive","spatial_tuning",
+        "signature_strength","scene_enable","scene_clear","spatial_calibration"};
     return std::find(names.begin(), names.end(), n) != names.end() ? n : "";
 }
 inline bool acknowledged(const std::string& response) {
@@ -106,7 +114,7 @@ public:
         if (ec || size > 1024*1024) return;
         std::ifstream file(path_, std::ios::binary);
         std::string line;
-        while (entries_.size() < 64 && std::getline(file,line)) {
+        while (entries_.size() < 192 && std::getline(file,line)) {
             if (line.size() > kMaxRequest) continue;
             const auto command = parseHostCommand(line);
             const auto key = journalKey(command);
@@ -117,7 +125,11 @@ public:
         }
     }
     void remember(const std::string& key,const std::string& line) {
+        const auto command = parseHostCommand(line);
+        if (command.name == "scene_clear")
+            std::erase_if(entries_, [](const auto& entry) { return entry.first.starts_with("scene:"); });
         std::erase_if(entries_, [&](const auto& entry){return entry.first == key;});
+        if (command.name == "scene_remove") return;
         entries_.emplace_back(key,line);
     }
     bool persist() const {
@@ -208,7 +220,9 @@ template<class Host> int serve(Host& host,Security& security) {
         1,kMaxReply,kMaxRequest,0,&security.attributes));
     if(!pipe.valid()) return 2;
     Journal journal(journalPath());
+    host.setRestoringState(true);
     journal.restore([&](const HostCommand& c){return host.handle(c);});
+    host.setRestoringState(false);
     host.start();
     while(!host.shouldStop()) {
         if(!ConnectNamedPipe(pipe.value,nullptr)) {

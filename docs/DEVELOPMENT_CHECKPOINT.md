@@ -1,0 +1,88 @@
+# Development checkpoint — 2026-12-14
+
+Working branch: `integration/windows-runtime-baseline`.
+
+User is restarting Windows after installing VB-CABLE. Resume by fetching this
+branch and enumerating endpoints. The vendor package was downloaded from
+https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip.
+SHA256: `BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90`.
+Windows SDK SignTool `/kp /c` verification of the Windows 10/11 x64 SYS and INF
+against its Microsoft-signed catalog passed, with zero warnings/errors.
+The user could not access the development artifact path and was guided to
+download the official ZIP in their own Windows Downloads folder instead.
+Do not assume installation or reboot success until endpoint enumeration confirms it.
+
+## Integrated locally
+
+- PRs #9/#10 via PR #11 candidate, PR #7 adaptive tools, and PR #12 independent
+  background supervisor/worker. Reviewed existing branches before integration.
+- Night Mode release discontinuity fixed; regression at 44.1/48/96 kHz.
+- Profile transaction blocks competing tray presets/effects.
+- One set of scene/interactive preferences; advanced calibration uses the
+  selected headphone directly. Auditions require live routing and Surround,
+  acknowledged calibration, and restore saved state. Failed playback cannot
+  authorize an ABX answer. Listener preference is not measured personal HRTF.
+- Native journal now persists scene rules, Signature strength and calibration;
+  handles rule deletion/clear and legacy command aliases. Restore capacity
+  covers 128 rules plus controls. Restore completes before opening audio.
+- Native restore remains authoritative when Electron reconnects. Removed the
+  obsolete Electron control journal after integrating PR #12.
+- Relay failures stop the stream for watchdog recovery; lifetime dropout and
+  capture-discontinuity counters, QPC DSP timing, process CPU time and memory
+  telemetry added. Live audio validation remains pending.
+- Release regression assertions kept enabled.
+- Added offline DSP benchmark and compact nonzero FIR taps. Dense-reference
+  equivalence regression added; compact tap offsets use uint8_t to limit storage.
+- Latest UI edits align titlebar tools in flex layout, keep controls available
+  during master bypass, and reconcile master/mode state from native status.
+
+## Actual checks completed
+
+- Windows MSVC x64 Release build and 13 native CTest suites passed after compact
+  FIR storage was bounded. The earlier size_t offset version overflowed the
+  combined bridge-test stack; that version was corrected before checkpoint.
+- Python reference lab: 21 tests passed (588.679 seconds), no competitor captures.
+- Renderer/node build checks and 18 Playwright UI tests passed before the latest
+  header/status reconciliation edits. Rerun after resume.
+- Existing native background lifecycle smoke passed.
+- Real Electron test `npm run test:desktop-runtime` passed with intentionally
+  absent source, no mocks. Every PulseFX Electron executable was forcibly
+  terminated; native PID 9864 survived unchanged. UI reopened without replaying
+  stale controls. Worker crash restored state under PID 7580. Cold supervisor
+  launch without Electron restored state under PID 17048. All test processes
+  were stopped afterward. Results: `artifacts/desktop-runtime/run-ML7JiH/`.
+  This proves lifecycle/state, **not continuous enhanced playback or actual login**.
+- Offline benchmarks in `artifacts/dsp-before.json`,
+  `artifacts/dsp-baseline-repeat.json`, `artifacts/dsp-after.json`.
+  Compare captured results; do not claim audio superiority or actual dropouts
+  from offline deadline observations. Repeat before publishing speed claims.
+
+## Resume work
+
+1. Check local git status, fetch latest main/candidate/PR #12 and new review/CI
+   findings. Do not overwrite concurrent upstream work.
+2. Enumerate devices using `build/Release/pulsefx_audio_host.exe`; previous
+   endpoints were AB13X USB Audio and Realtek, with no virtual endpoint.
+3. Build Release, renderer; run CTest, host/background smoke and UI/runtime tests
+   sequentially where running host binaries would otherwise block relinking.
+4. Run actual Electron lifecycle test against the new build. It deliberately
+   uses a missing source, refuses an existing engine, and isolates settings.
+5. Establish trusted virtual routing. Preserve physical Windows defaults until
+   configuration is ready. User-only admin install/reboot and physical listening
+   are allowed manual gates. No OS security changes.
+6. Validate real playback with all Electron processes gone, native worker crash,
+   actual Windows login restoration, device switching/sleep/Bluetooth/continuity,
+   latency/CPU/memory/dropouts. Capture level-matched Boom/PulseFX audio when a
+   licensed Boom installation is available. None was detected during this session.
+7. Refresh Windows parity documentation to official Boom 3D 3.0.0 (Dec 8, 2026).
+   L/R balance, live latency control, output locking and communications setup
+   need accurate review; do not label full parity or quality superiority achieved.
+8. Add real desktop runtime smoke to Windows CI and independent user-mode package
+   path; finish package verification. Current portable CI still depends on the
+   unsigned-driver packaging job, although the portable archive strips drivers.
+9. Push tested integration to the release candidate after incorporating its latest
+   selector-only commit `3b2f155`; verify CI before merging PR #11. PR #12 and #7
+   are already ancestors of the integration branch; avoid duplicating their code.
+
+The original acceptance goal remains open: a normal Windows installation and
+daily listening that the user prefers to Boom 3D. No audio-superiority claim is made.

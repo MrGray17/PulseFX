@@ -126,6 +126,7 @@ function App() {
   const [status, setStatus] = useState({ running: false, error: '', stats: {} });
   const [hostError, setHostError] = useState('');
   const [hydrated, setHydrated] = useState(false);
+  const [engineRestore, setEngineRestore] = useState({restored:false,unavailable:false,commands:[]});
   const [shortcuts, setShortcuts] = useState(defaultShortcuts);
   const [speakerGains, setSpeakerGains] = useState(() => speakerValues());
   const [profiles, setProfiles] = useState([]);
@@ -260,6 +261,7 @@ function App() {
     (async () => {
       const saved = await pulsefxApi.loadSettings();
       if (cancelled) return;
+      setEngineRestore({restored:!!saved.engineRestored,unavailable:!!saved.engineUnavailable,commands:saved.engineCommands??[]});
       const restoredPreset = typeof saved.preset === 'string' && presets[saved.preset] ? saved.preset : 'Pop';
       const restoredPlaylists = normalizePlaylists(saved.playlists);
       const restoredPlaylistId = typeof saved.activePlaylistId === 'string' && restoredPlaylists.some((item) => item.id === saved.activePlaylistId) ? saved.activePlaylistId : restoredPlaylists[0].id;
@@ -299,7 +301,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const removeEvent = pulsefxApi.onEvent((message) => { if (message?.type === 'status') setStatus(message); });
+    const removeEvent = pulsefxApi.onEvent((message) => { if (message?.type === 'status') { setStatus(message); if(typeof message.controls?.enabled === 'boolean') setEnabled(message.controls.enabled); } });
     const removeHostState = pulsefxApi.onHostState((message) => {
       if (message?.running === false) setHostError(message.error || 'PulseFX audio host stopped');
       if (message?.running === true) setHostError('');
@@ -628,11 +630,10 @@ function App() {
   const hasDrops = (stats.underruns ?? 0) > 0 || (stats.overruns ?? 0) > 0;
 
   return <main className="app-shell">
-    <div id="signature-mode-root" inert={profileBusy ? true : undefined}><SignatureModeControl/></div>
-    {hydrated && <div id="adaptive-tools-root" inert={profileBusy ? true : undefined}><AdaptiveTools signaturePrefs={signaturePrefs} updateSignaturePreference={updateSignaturePreference} selectedHeadphone={selectedHeadphone}/></div>}
     <audio ref={audioRef} src={mediaSource || undefined} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onTimeUpdate={(event) => setMediaTime(event.currentTarget.currentTime)} onDurationChange={(event) => setMediaDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)} onEnded={() => { if (mediaKind === 'local') nextTrack(); else setIsPlaying(false); }}/>
     <header className="titlebar">
       <div className="brand"><div className="brand-mark"><AudioLines size={18}/></div><div><strong>PulseFX</strong><span>system audio</span></div></div>
+      <div className="header-tools"><div id="signature-mode-root" inert={profileBusy ? true : undefined}><SignatureModeControl/></div>{hydrated && <div id="adaptive-tools-root" inert={profileBusy ? true : undefined}><AdaptiveTools engineRestore={engineRestore} selectedHeadphone={selectedHeadphone}/></div>}</div>
       <div className={healthError || hasDrops ? 'health warning' : status.running ? 'health online' : 'health'}><span className="health-dot"/><span>{healthError ? 'Audio issue' : hasDrops ? 'Dropout detected' : status.running ? 'Engine live' : 'Engine offline'}</span></div>
       <label className="output-pill"><Headphones size={15}/><span><small>OUTPUT</small>{physicalDevices.find((device) => device.id === (outputId || status.destinationId))?.name || 'Choose physical output'}</span><ChevronDown size={14}/><select aria-label="Physical audio output" value={outputId} onChange={(event) => changeOutput(event.target.value)}><option value="">Auto physical device</option>{physicalDevices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
       <button aria-label="Toggle PulseFX processing" className={enabled ? 'master on' : 'master'} onClick={toggleMaster}><Power size={17}/><span>{enabled ? 'On' : 'Off'}</span></button>

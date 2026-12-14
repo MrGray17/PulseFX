@@ -9,6 +9,12 @@ const mediaLaunch = require('./mediaLaunch.cjs');
 const radio = require('./radio.cjs');
 const { validateNativeCommand } = require('./nativeCommandPolicy.cjs');
 
+if (!app.isPackaged && process.env.PULSEFX_DESKTOP_STATE_DIR) {
+  const directory = path.resolve(process.env.PULSEFX_DESKTOP_STATE_DIR);
+  fs.mkdirSync(directory, {recursive:true});
+  app.setPath('userData', directory);
+}
+
 const audioExtensions = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.webm']);
 const defaultShortcuts = {
   toggleProcessing: 'CommandOrControl+Alt+B',
@@ -75,7 +81,7 @@ function saveSettings(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('settings must be an object');
   }
-  const {engineRestored,engineUnavailable,...userSettings}=value;
+  const {engineRestored,engineUnavailable,engineCommands,...userSettings}=value;
   const persisted = { ...userSettings, shortcuts: normalizeShortcuts(value.shortcuts) };
   const file = settingsPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });

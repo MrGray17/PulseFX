@@ -127,6 +127,7 @@ public:
     }
 
     void setBackgroundMode() noexcept { backgroundMode_ = true; }
+    void setRestoringState(bool restoring) noexcept { restoringState_ = restoring; }
 
     bool shouldStop() const noexcept { return stopRequested_.load(std::memory_order_acquire); }
 
@@ -572,6 +573,9 @@ private:
         if (command.args.size() != 1) return errorJson("output expects one device id or auto");
         const std::wstring previous = preferredDestinationId_;
         preferredDestinationId_ = command.args[0] == "auto" ? std::wstring{} : wideFromUtf8(command.args[0]);
+        // Restore every control before starting WASAPI. A disconnected pinned
+        // output remains preferred while startup uses an available fallback.
+        if (restoringState_) return ackJson("output");
         if (!preferredDestinationId_.empty()) {
             const auto resolved = choosePhysicalOutputId(preferredDestinationId_);
             if (resolved != preferredDestinationId_) {
@@ -865,6 +869,7 @@ private:
     std::wstring preferredDestinationId_{};
     std::string lastError_{};
     bool backgroundMode_{false};
+    bool restoringState_{false};
     std::atomic<bool> stopRequested_{false};
     std::thread watchdog_{};
 };

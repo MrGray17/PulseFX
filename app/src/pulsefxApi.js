@@ -9,6 +9,7 @@ export const pulsefxApi = {
     if (!desktop) return { ok: false, type: 'offline', error: 'Native PulseFX host is available only in the desktop app.' };
     const result = await desktop.command(name, ...args);
     if(result?.ok!==true) return result;
+    if (result.type === 'status' && result.controls?.mode && !processingMode.startupSync) processingMode.setMode(result.controls.mode);
     const startupMode = processingMode.observeCommand(name, args);
     if (startupMode) {
       const modeResult = await desktop.command('mode', startupMode);

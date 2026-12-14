@@ -2,7 +2,7 @@
 // Native acknowledged settings win over a delayed renderer settings write.
 function mergeEngineSettings(saved,commands,status) {
   if(!Array.isArray(commands)||commands.length===0)return saved;
-  const next={...saved,engineRestored:true,mode:status?.controls?.mode||saved.mode,
+  const next={...saved,engineRestored:true,engineCommands:commands,mode:status?.controls?.mode||saved.mode,
     effectEnabled:{...saved.effectEnabled},effectAmounts:{...saved.effectAmounts},
     eq:Array.isArray(saved.eq)&&saved.eq.length===31?[...saved.eq]:Array(31).fill(0)};
   const bool=v=>v==='true'||v==='1'||v==='on';
@@ -30,8 +30,8 @@ function mergeEngineSettings(saved,commands,status) {
     if(name==='night')next.effectEnabled.night=bool(v);
     if(name==='dynamics'&&n>0)next.effectAmounts.night=n*100;
     if(name==='speaker_gains')next.speakerGains=args.map(Number);
-    if(name==='content_intent')next.contentIntent=v;
-    if(name==='interactive')next.interactive=bool(v);
+    if(name==='content_intent'||name==='content')next.contentIntent=v;
+    if(name==='interactive'||name==='low_latency')next.interactive=bool(v);
     if(name==='spatial_tuning'){next.listenerItd=n;next.listenerCrossfeed=Number(args[1]);}
   }
   return next;

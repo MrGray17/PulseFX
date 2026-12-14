@@ -133,10 +133,26 @@ async function playSpatialProbe() {
   }
 }
 
-export function AdaptiveTools({ selectedHeadphone }) {
+export function AdaptiveTools({ selectedHeadphone, engineRestore }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('scenes');
-  const [state, setState] = useState(loadState);
+  const [state, setState] = useState(() => {
+    const saved = loadState();
+    if (!engineRestore?.restored) return saved;
+    // Native state is authoritative on reconnect. Keep the headphone map, then
+    // reconcile the active calibration and policy from acknowledged commands.
+    const next = {...saved, rules:[]};
+    for (const {name,args} of engineRestore.commands) {
+      if (name === 'scene_enable') next.sceneAutomation = ['true','1','on'].includes(String(args[0]));
+      if (name === 'signature_strength') next.signatureStrength = clamp(args[0], .5, 1.25, 1);
+      if (name === 'scene_set') next.rules.push({processKey:args[0],content:args[1],lowLatency:['true','1','on'].includes(String(args[2])),priority:Number(args[3])});
+      if (name === 'spatial_calibration') {
+        const key = selectedHeadphone?.path || 'default-output';
+        next.calibrations = {...next.calibrations,[key]:safeCalibration({enabled:['true','1','on'].includes(String(args[0])),itdScale:args[1],ipsilateralGain:args[2],contralateralGain:args[3],wetTrimDb:args[4]})};
+      }
+    }
+    return next;
+  });
   const [apps, setApps] = useState([]);
   const [status, setStatus] = useState(null);
   const headphone = headphoneIdentity({headphoneModelPath:selectedHeadphone?.path,headphoneModelName:selectedHeadphone?.name});
@@ -146,6 +162,7 @@ export function AdaptiveTools({ selectedHeadphone }) {
   const [abx, setAbx] = useState({ total: 0, correct: 0, hidden: 'personalized', played: false });
   const stateRef = useRef(state);
   const headphoneRef = useRef(headphone);
+  const previousHeadphoneKey = useRef(headphone.key);
 
   stateRef.current = state;
   headphoneRef.current = headphone;
@@ -174,12 +191,15 @@ export function AdaptiveTools({ selectedHeadphone }) {
   };
 
   useEffect(() => {
-    // The desktop journal restores advanced policy after host crashes.
-    replayPolicy();
+    // Native persistence owns reconnect and crash recovery. Startup migration
+    // runs only when there was no acknowledged native journal.
+    if (!engineRestore?.restored && !engineRestore?.unavailable) replayPolicy();
   }, []);
 
   useEffect(() => {
     setCalibrationDraft(calibration);
+    if (previousHeadphoneKey.current === headphone.key) return;
+    previousHeadphoneKey.current = headphone.key;
     applyCalibration(calibration);
   }, [headphone.key]);
 
