@@ -23,4 +23,10 @@ assert.equal(validateNativeCommand('mode', ['manual']), true);
 assert.equal(validateNativeCommand('scene_set', ['spotify.exe', 'music', false, 60]), true);
 assert.equal(validateNativeCommand('spatial_calibration', [true, 1.02, 1, 0.95, -0.5]), true);
 
+for (const value of [NaN, Infinity, -Infinity]) {
+  assert.throws(() => validateNativeCommand('bass', [value]), /non-finite command argument/);
+}
+assert.throws(() => validateNativeCommand('output', ['device\0suffix']), /NUL in command argument/);
+assert.equal(validateNativeCommand('bass', [0]), true);
+
 console.log('PulseFX native command policy tests passed');

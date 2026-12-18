@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const net=require('node:net');
-const {request,quote}=require('./backgroundClient.cjs');
+const {BackgroundClient,request,quote}=require('./backgroundClient.cjs');
 const {mergeEngineSettings}=require('./engineSettings.cjs');
 assert.equal(quote('a"b\\c'),'\"a\\"b\\\\c\"');
 const state=mergeEngineSettings({eq:Array(31).fill(0),mode:'signature',outputId:'old'},
@@ -17,6 +17,16 @@ assert.equal(named.headphoneModelPath,'new');assert.equal(named.headphoneModelNa
 const unknown=mergeEngineSettings(stale,[{name:'headphone_profile',args:['-4','1','PK','1000','1','-2']}],{});
 assert.equal(unknown.headphoneModelPath,'');assert.equal(unknown.headphoneIdentityUnknown,true);
 (async()=>{
+  const client=new BackgroundClient('unused');
+  let resolveEndpoint, launches=0;
+  client.endpoint=()=>new Promise(resolve=>{resolveEndpoint=resolve;});
+  client.launch=()=>{launches++;};
+  const pending=client.command('status');
+  await Promise.resolve();
+  client.close();
+  resolveEndpoint('unused');
+  await assert.rejects(pending,/controller is closing/);
+  assert.equal(launches,0);
   const server=net.createServer(socket=>{
     socket.once('data',data=>{
       assert.equal(data.toString(),'status\n');

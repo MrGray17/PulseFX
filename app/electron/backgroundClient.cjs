@@ -4,6 +4,7 @@ const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { validateNativeCommand } = require('./nativeCommandPolicy.cjs');
 const execute = promisify(execFile);
+const { performance } = require('node:perf_hooks');
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 function quote(value) {
   return '"' + String(value).replaceAll('\\','\\\\').replaceAll('"','\\"')
@@ -70,12 +71,16 @@ class BackgroundClient {
     const task=this.queue.then(async()=>{
       if(this.closed)throw new Error('Desktop controller is closing');
       const endpoint=await this.endpoint();
+      if(this.closed)throw new Error('Desktop controller is closing');
       if(!this.supervisionRequested){this.launch();this.supervisionRequested=true;}
       let launched=false;
-      const deadline=Date.now()+20000;
+      const deadline=performance.now()+20000;
       for(;;) {
         try {
-          const reply=await request(endpoint,line);
+          if(this.closed)throw new Error('Desktop controller is closing');
+          const remaining=deadline-performance.now();
+          if(remaining<=0)throw new Error('Background engine startup deadline exceeded');
+          const reply=await request(endpoint,line,Math.min(15000,Math.ceil(remaining)));
           if(reply?.ok!==true) {
             const error=new Error(reply?.error||'Native command failed');
             error.beforeSend=false;
@@ -84,7 +89,7 @@ class BackgroundClient {
           return reply;
         }catch(error){
           // Never replay a possibly applied command after transport loss.
-          if(!error.beforeSend||Date.now()>=deadline||this.closed)throw error;
+          if(!error.beforeSend||performance.now()>=deadline||this.closed)throw error;
           if(!launched){this.launch();launched=true;}
           await sleep(100);
         }
