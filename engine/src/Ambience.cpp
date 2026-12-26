@@ -37,16 +37,15 @@ void Ambience::processStereo(float& left, float& right) noexcept {
         return buffer[(writeIndex_ + kBufferSize - delay) % kBufferSize];
     };
 
-    const float earlyLeft =
-        0.34f * read(leftBuffer_, delays_[0]) +
-        0.22f * read(rightBuffer_, delays_[1]) +
-        0.15f * read(leftBuffer_, delays_[2]) +
-        0.10f * read(rightBuffer_, delays_[3]);
-    const float earlyRight =
-        0.34f * read(rightBuffer_, delays_[0]) +
-        0.22f * read(leftBuffer_, delays_[1]) +
-        0.15f * read(rightBuffer_, delays_[2]) +
-        0.10f * read(leftBuffer_, delays_[3]);
+    // Both channels use the same reflection weights, with alternating crossfeed.
+    const auto reflections = [&](const auto& same, const auto& opposite) noexcept {
+        return 0.34f * read(same, delays_[0]) +
+               0.22f * read(opposite, delays_[1]) +
+               0.15f * read(same, delays_[2]) +
+               0.10f * read(opposite, delays_[3]);
+    };
+    const float earlyLeft = reflections(leftBuffer_, rightBuffer_);
+    const float earlyRight = reflections(rightBuffer_, leftBuffer_);
 
     leftBuffer_[writeIndex_] = dryLeft;
     rightBuffer_[writeIndex_] = dryRight;
