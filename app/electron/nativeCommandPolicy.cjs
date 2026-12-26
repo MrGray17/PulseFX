@@ -1,5 +1,9 @@
 'use strict';
 
+const MAX_ARGUMENTS = 52;
+const MAX_ARGUMENT_LENGTH = 4096;
+const ARGUMENT_TYPES = new Set(['string', 'number', 'boolean']);
+
 const allowedCommands = new Set([
   'ping', 'status', 'devices', 'apps', 'quit', 'mode', 'output', 'enabled', 'night',
   'content', 'low_latency', 'signature_strength',
@@ -15,10 +19,10 @@ function validateNativeCommand(name, args = []) {
   if (typeof name !== 'string' || !allowedCommands.has(name)) {
     throw new Error('unsupported native host command');
   }
-  if (!Array.isArray(args) || args.length > 52) throw new Error('invalid command arguments');
+  if (!Array.isArray(args) || args.length > MAX_ARGUMENTS) throw new Error('invalid command arguments');
   for (const arg of args) {
-    if (!['string', 'number', 'boolean'].includes(typeof arg)) throw new Error('invalid command argument type');
-    if (String(arg).length > 4096) throw new Error('command argument is too long');
+    if (!ARGUMENT_TYPES.has(typeof arg)) throw new Error('invalid command argument type');
+    if (String(arg).length > MAX_ARGUMENT_LENGTH) throw new Error('command argument is too long');
   }
   return true;
 }
