@@ -17,6 +17,20 @@ float mix(float a, float b, float amount) noexcept {
     return a + (b - a) * std::clamp(amount, 0.0f, 1.0f);
 }
 
+// Keep the final safety envelope independent of the policy calculations.
+void boundPlan(SignaturePlan& plan) noexcept {
+    plan.preampDb = std::clamp(plan.preampDb, -9.0f, -0.5f);
+    plan.physicalBass = std::clamp(plan.physicalBass, 0.0f, 0.42f);
+    plan.virtualBass = std::clamp(plan.virtualBass, 0.0f, 0.55f);
+    plan.virtualBassCapability = std::clamp(plan.virtualBassCapability, 0.0f, 1.0f);
+    plan.clarity = std::clamp(plan.clarity, 0.0f, 0.38f);
+    plan.fidelity = std::clamp(plan.fidelity, 0.0f, 0.44f);
+    plan.surround = std::clamp(plan.surround, 0.0f, 0.62f);
+    plan.ambience = 0.0f; // early reflections are integrated into the spatial renderer
+    plan.dynamics = std::clamp(plan.dynamics, 0.0f, 0.24f);
+    plan.spatial = sanitizeSpatialProfileTuning(plan.spatial);
+}
+
 } // namespace
 
 SignaturePlan makeAdaptiveSignature(const SignatureInputs& raw) noexcept {
@@ -35,7 +49,8 @@ SignaturePlan makeAdaptiveSignature(const SignatureInputs& raw) noexcept {
     // Sustained limiter work is evidence that the enhancement plan is spending
     // too much headroom. Back off musical gain-producing stages before relying
     // on the limiter as a permanent tone shaper.
-    const float headroomScale = 1.0f - 0.62f * limiterStress;
+    constexpr float kMaximumHeadroomRetreat = 0.62f;
+    const float headroomScale = 1.0f - kMaximumHeadroomRetreat * limiterStress;
     const float detailSafety = 1.0f - 0.72f * harshness;
 
     SignaturePlan plan{};
@@ -143,16 +158,7 @@ SignaturePlan makeAdaptiveSignature(const SignatureInputs& raw) noexcept {
     plan.fidelity *= mix(1.0f, 0.74f, limiterStress);
     plan.dynamics *= mix(1.0f, 0.82f, limiterStress);
 
-    plan.preampDb = std::clamp(plan.preampDb, -9.0f, -0.5f);
-    plan.physicalBass = std::clamp(plan.physicalBass, 0.0f, 0.42f);
-    plan.virtualBass = std::clamp(plan.virtualBass, 0.0f, 0.55f);
-    plan.virtualBassCapability = std::clamp(plan.virtualBassCapability, 0.0f, 1.0f);
-    plan.clarity = std::clamp(plan.clarity, 0.0f, 0.38f);
-    plan.fidelity = std::clamp(plan.fidelity, 0.0f, 0.44f);
-    plan.surround = std::clamp(plan.surround, 0.0f, 0.62f);
-    plan.ambience = 0.0f; // early reflections are integrated into the spatial renderer
-    plan.dynamics = std::clamp(plan.dynamics, 0.0f, 0.24f);
-    plan.spatial = sanitizeSpatialProfileTuning(plan.spatial);
+    boundPlan(plan);
     return plan;
 }
 
