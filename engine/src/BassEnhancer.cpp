@@ -2,6 +2,11 @@
 #include <algorithm>
 
 namespace pulsefx {
+namespace {
+constexpr float kShelfFrequencyHz = 92.0f;
+constexpr float kShelfSlope = 0.75f;
+constexpr float kMaximumBoostDb = 5.5f;
+}
 
 void BassEnhancer::prepare(float sampleRate) noexcept {
     sampleRate_ = std::clamp(sampleRate, 8000.0f, 384000.0f);
@@ -10,9 +15,9 @@ void BassEnhancer::prepare(float sampleRate) noexcept {
 
 void BassEnhancer::setAmount(float amount) noexcept {
     amount_ = std::clamp(amount, 0.0f, 1.0f);
-    const float gainDb = amount_ * 5.5f;
-    leftShelf_.setLowShelf(sampleRate_, 92.0f, 0.75f, gainDb);
-    rightShelf_.setLowShelf(sampleRate_, 92.0f, 0.75f, gainDb);
+    const float gainDb = amount_ * kMaximumBoostDb;
+    leftShelf_.setLowShelf(sampleRate_, kShelfFrequencyHz, kShelfSlope, gainDb);
+    rightShelf_.setLowShelf(sampleRate_, kShelfFrequencyHz, kShelfSlope, gainDb);
 }
 
 void BassEnhancer::reset() noexcept {
