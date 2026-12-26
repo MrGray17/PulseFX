@@ -28,21 +28,22 @@ void HeadphoneCorrection::rebuild() noexcept {
         const float gain = band.enabled ? std::clamp(band.gainDb, -12.0f, 12.0f) : 0.0f;
         const float q = std::clamp(band.q, 0.1f, 12.0f);
         const float frequency = std::clamp(band.frequency, 20.0f, sampleRate_ * 0.45f);
-        switch (band.type) {
-            case CorrectionFilterType::LowShelf:
-                left_[i].setLowShelf(sampleRate_, frequency, q, gain);
-                right_[i].setLowShelf(sampleRate_, frequency, q, gain);
-                break;
-            case CorrectionFilterType::HighShelf:
-                left_[i].setHighShelf(sampleRate_, frequency, q, gain);
-                right_[i].setHighShelf(sampleRate_, frequency, q, gain);
-                break;
-            case CorrectionFilterType::Peaking:
-            default:
-                left_[i].setPeaking(sampleRate_, frequency, q, gain);
-                right_[i].setPeaking(sampleRate_, frequency, q, gain);
-                break;
-        }
+        const auto configure = [&](auto& filter) noexcept {
+            switch (band.type) {
+                case CorrectionFilterType::LowShelf:
+                    filter.setLowShelf(sampleRate_, frequency, q, gain);
+                    break;
+                case CorrectionFilterType::HighShelf:
+                    filter.setHighShelf(sampleRate_, frequency, q, gain);
+                    break;
+                case CorrectionFilterType::Peaking:
+                default:
+                    filter.setPeaking(sampleRate_, frequency, q, gain);
+                    break;
+            }
+        };
+        configure(left_[i]);
+        configure(right_[i]);
     }
 }
 
