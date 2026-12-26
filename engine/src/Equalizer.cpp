@@ -27,16 +27,17 @@ void Equalizer::rebuild(std::size_t band) noexcept {
     const float f = kFrequencies[band];
     const float gain = gains_[band];
     constexpr float kGraphicQ = 3.8f;
-    if (band == 0) {
-        left_[band].setLowShelf(sampleRate_, f, 0.707f, gain);
-        right_[band].setLowShelf(sampleRate_, f, 0.707f, gain);
-    } else if (band == kFrequencies.size() - 1) {
-        left_[band].setHighShelf(sampleRate_, f, 0.707f, gain);
-        right_[band].setHighShelf(sampleRate_, f, 0.707f, gain);
-    } else {
-        left_[band].setPeaking(sampleRate_, f, kGraphicQ, gain);
-        right_[band].setPeaking(sampleRate_, f, kGraphicQ, gain);
-    }
+    const auto configure = [&](auto& filter) noexcept {
+        if (band == 0) {
+            filter.setLowShelf(sampleRate_, f, 0.707f, gain);
+        } else if (band == kFrequencies.size() - 1) {
+            filter.setHighShelf(sampleRate_, f, 0.707f, gain);
+        } else {
+            filter.setPeaking(sampleRate_, f, kGraphicQ, gain);
+        }
+    };
+    configure(left_[band]);
+    configure(right_[band]);
 }
 
 void Equalizer::reset() noexcept {
